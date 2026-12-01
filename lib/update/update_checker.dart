@@ -284,7 +284,7 @@ class UpdateChecker {
 
     final extractDir = Directory(p.join(workDir.path, 'extract'));
     await extractDir.create(recursive: true);
-    await extractFileToDisk(zipPath, extractDir.path);
+    await _extractZip(zipPath, extractDir.path);
 
     final sourceDir = _findPayloadDir(extractDir);
     final installDir = _installDir();
@@ -306,9 +306,56 @@ class UpdateChecker {
       throw StateError('Nepodporovaná platforma.');
     }
 
-    // Give the script a moment to attach, then quit.
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    // Give the detached updater time to start before we exit.
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
     exit(0);
+  }
+
+  /// Prefer system unzip/tar so Unix execute bits survive (Dart archive drops them).
+  static Future<void> _extractZip(String zipPath, String destDir) async {
+    if (Platform.isMacOS) {
+      final r = await Process.run('unzip', ['-o', zipPath, '-d', destDir]);
+      if (r.exitCode == 0) {
+        await _restoreMacExecBits(Directory(destDir));
+        return;
+      }
+    } else if (Platform.isWindows) {
+      final r = await Process.run('tar', ['-xf', zipPath, '-C', destDir]);
+      if (r.exitCode == 0) return;
+    }
+
+    await extractFileToDisk(zipPath, destDir);
+    if (Platform.isMacOS) {
+      await _restoreMacExecBits(Directory(destDir));
+    }
+  }
+
+  static Future<void> _restoreMacExecBits(Directory root) async {
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final path = entity.path;
+      final base = p.basename(path);
+      final looksBinary = !base.contains('.') ||
+          base.endsWith('.dylib') ||
+          base.endsWith('.so') ||
+          base == 'Seznam' ||
+          base == 'FlutterMacOS' ||
+          base == 'App' ||
+          base == 'objective_c' ||
+          base == 'sqlite3' ||
+          base.endsWith('.sh');
+      if (!looksBinary) continue;
+      try {
+        final result = await Process.run('file', ['-b', path]);
+        final desc = (result.stdout as String?) ?? '';
+        if (desc.contains('Mach-O') ||
+            desc.contains('script') ||
+            path.endsWith('.sh') ||
+            path.endsWith('.dylib')) {
+          await Process.run('chmod', ['+x', path]);
+        }
+      } catch (_) {}
+    }
   }
 
   static Directory _findPayloadDir(Directory extractDir) {
@@ -393,9 +440,15 @@ class UpdateChecker {
     required String sourceDir,
     required String targetDir,
   }) async {
+    // `start ""` so the updater is not a child of this process and survives exit().
     await Process.start(
-      'powershell.exe',
+      'cmd.exe',
       [
+        '/c',
+        'start',
+        '',
+        '/min',
+        'powershell.exe',
         '-NoProfile',
         '-ExecutionPolicy',
         'Bypass',

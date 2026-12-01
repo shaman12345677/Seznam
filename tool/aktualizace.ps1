@@ -77,6 +77,11 @@ if (-not (Test-Path -LiteralPath $exe)) {
 }
 
 Write-Log "Spouštím $exe"
-Start-Process -FilePath $exe -WorkingDirectory $Cil
+try {
+    Start-Process -FilePath $exe -WorkingDirectory $Cil
+} catch {
+    Write-Log "ERROR: Start-Process selhal: $_"
+    exit 1
+}
 Write-Log 'Hotovo'
 exit 0

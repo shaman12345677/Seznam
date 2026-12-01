@@ -54,6 +54,15 @@ fi
 # Extra wait for file locks
 sleep 1
 
+# Dart/some unzippers drop Unix execute bits → "Aplikaci nelze otevřít".
+log "Obnovuji execute bity ve zdroji"
+find "$ZDROJ" -type f 2>/dev/null | while read -r f; do
+  if file -b "$f" 2>/dev/null | grep -qE 'Mach-O|script text|shell script'; then
+    chmod +x "$f" 2>/dev/null || true
+  fi
+done
+chmod +x "$ZDROJ/Contents/MacOS/"* 2>/dev/null || true
+
 TMP_BACKUP="${CIL}.bak-update"
 rm -rf "$TMP_BACKUP" 2>/dev/null || true
 
@@ -66,6 +75,13 @@ fi
 if ditto "$ZDROJ" "$CIL"; then
   log "ditto OK"
   xattr -cr "$CIL" 2>/dev/null || true
+  # Belt-and-suspenders after copy
+  chmod +x "$CIL/Contents/MacOS/"* 2>/dev/null || true
+  find "$CIL/Contents/Frameworks" -type f 2>/dev/null | while read -r f; do
+    if file -b "$f" 2>/dev/null | grep -q 'Mach-O'; then
+      chmod +x "$f" 2>/dev/null || true
+    fi
+  done
   rm -rf "$TMP_BACKUP" 2>/dev/null || true
 else
   log "ERROR: ditto selhal — obnovuji zálohu"
