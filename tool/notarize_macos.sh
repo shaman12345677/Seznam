@@ -1,0 +1,196 @@
+#!/bin/bash
+# Podepíše a notarizuje Seznam.app + DMG (Developer ID + notarytool z Podpisu).
+# Výstup mimo Documents: /tmp/seznam-dist/
+#
+# Usage:
+#   ./tool/notarize_macos.sh
+#   ./tool/notarize_macos.sh --skip-build   # použije už sestavené Release.app
+#   ./tool/notarize_macos.sh --upload       # nahraje na GitHub release tag v$VER
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+SKIP_BUILD=0
+DO_UPLOAD=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-build) SKIP_BUILD=1 ;;
+    --upload) DO_UPLOAD=1 ;;
+  esac
+done
+
+if [[ -f "$ROOT/tool/.env.notarize" ]]; then
+  # shellcheck disable=SC1091
+  set -a
+  # shellcheck source=/dev/null
+  source "$ROOT/tool/.env.notarize"
+  set +a
+fi
+
+PODPIS_DIR="${PODPIS_DIR:-/Users/samekt/Documents/programovani/Podpis}"
+APPLE_API_KEY="${APPLE_API_KEY:-$PODPIS_DIR/AuthKey_248C9LR3S4.p8}"
+APPLE_API_KEY_ID="${APPLE_API_KEY_ID:-248C9LR3S4}"
+APPLE_API_ISSUER_ID="${APPLE_API_ISSUER_ID:-64ad6492-e2fe-4973-9b41-79217eaaa6c5}"
+APPLE_TEAM_ID="${APPLE_TEAM_ID:-5VL45NGMHA}"
+# Default = Developer ID Application: s TOMÁŠ SAMEK (5VL45NGMHA)
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-F9C9720F7D55FE9E462E7BA31C988CC7F4AA72E1}"
+
+ENTITLEMENTS="$ROOT/macos/Runner/Release.entitlements"
+DIST="/tmp/seznam-dist"
+BUILT_APP="$ROOT/build/macos/Build/Products/Release/Seznam.app"
+
+if [[ ! -f "$APPLE_API_KEY" ]]; then
+  echo "ERROR: chybí API klíč: $APPLE_API_KEY" >&2
+  exit 1
+fi
+if [[ ! -f "$ENTITLEMENTS" ]]; then
+  echo "ERROR: chybí entitlements: $ENTITLEMENTS" >&2
+  exit 1
+fi
+
+VER="$(grep -E '^version:' "$ROOT/pubspec.yaml" | head -1 | sed -E 's/version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+if [[ -z "$VER" ]]; then
+  echo "ERROR: nepřečetl jsem version z pubspec.yaml" >&2
+  exit 1
+fi
+
+echo "==> Verze $VER"
+rm -rf "$DIST"
+mkdir -p "$DIST"
+
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  echo "==> flutter build macos --release"
+  flutter build macos --release
+fi
+
+if [[ ! -d "$BUILT_APP" ]]; then
+  echo "ERROR: nenalezeno $BUILT_APP" >&2
+  exit 1
+fi
+
+APP="$DIST/Seznam.app"
+echo "==> Kopíruji app do $DIST (mimo Documents)"
+ditto "$BUILT_APP" "$APP"
+xattr -cr "$APP" || true
+
+echo "==> codesign (Hardened Runtime)"
+# Vnitřní frameworky / dyliby nejdřív, pak bundle
+find "$APP" -type f \( -name "*.dylib" -o -name "*.so" -o -perm +111 \) 2>/dev/null \
+  | while read -r f; do
+      # skip non-mach-o
+      if file "$f" | grep -q 'Mach-O'; then
+        codesign --force --options runtime --timestamp \
+          --sign "$CODESIGN_IDENTITY" \
+          --entitlements "$ENTITLEMENTS" \
+          "$f" 2>/dev/null || true
+      fi
+    done
+
+# Frameworky a helper apps
+find "$APP/Contents" -name "*.framework" -type d 2>/dev/null | while read -r fw; do
+  codesign --force --options runtime --timestamp \
+    --sign "$CODESIGN_IDENTITY" \
+    --entitlements "$ENTITLEMENTS" \
+    "$fw" || true
+done
+
+codesign --deep --force --options runtime --timestamp \
+  --sign "$CODESIGN_IDENTITY" \
+  --entitlements "$ENTITLEMENTS" \
+  "$APP"
+
+codesign --verify --deep --strict --verbose=2 "$APP"
+echo "==> Podpis OK"
+
+NOTARY_ZIP="$DIST/Seznam-notary.zip"
+echo "==> Notarizace app (zip)"
+rm -f "$NOTARY_ZIP"
+ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+
+xcrun notarytool submit "$NOTARY_ZIP" \
+  --key "$APPLE_API_KEY" \
+  --key-id "$APPLE_API_KEY_ID" \
+  --issuer "$APPLE_API_ISSUER_ID" \
+  --wait
+
+xcrun stapler staple "$APP"
+xcrun stapler validate "$APP"
+rm -f "$NOTARY_ZIP"
+
+echo "==> Volume ikona"
+ICONSET="$DIST/Seznam.iconset"
+rm -rf "$ICONSET"
+mkdir -p "$ICONSET"
+for s in 16 32 128 256 512; do
+  sips -z "$s" "$s" "$ROOT/assets/icon/seznam.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s * 2)) $((s * 2)) "$ROOT/assets/icon/seznam.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$DIST/Seznam.icns"
+rm -rf "$ICONSET"
+
+echo "==> DMG"
+DMG_STAGE="$DIST/dmg"
+DMG="$DIST/Seznam-${VER}-macos.dmg"
+rm -rf "$DMG_STAGE" "$DMG" "$DIST/pack.dmg"
+mkdir -p "$DMG_STAGE"
+ditto "$APP" "$DMG_STAGE/Seznam.app"
+ln -sf /Applications "$DMG_STAGE/Applications"
+
+hdiutil create -volname "Seznam" -srcfolder "$DMG_STAGE" -ov -format UDRW "$DIST/pack.dmg"
+DEVICE="$(hdiutil attach -readwrite -noverify "$DIST/pack.dmg" | awk '/\/Volumes\//{print $1; exit}')"
+MOUNT="/Volumes/Seznam"
+for _ in $(seq 1 40); do
+  [[ -d "$MOUNT" ]] && break
+  sleep 0.25
+done
+cp "$DIST/Seznam.icns" "$MOUNT/.VolumeIcon.icns"
+SetFile -c icnC "$MOUNT/.VolumeIcon.icns" 2>/dev/null || true
+SetFile -a C "$MOUNT" 2>/dev/null || true
+sync
+hdiutil detach "$DEVICE" || hdiutil detach "$MOUNT" -force
+hdiutil convert "$DIST/pack.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG"
+rm -f "$DIST/pack.dmg"
+rm -rf "$DMG_STAGE"
+
+echo "==> Notarizace DMG"
+xcrun notarytool submit "$DMG" \
+  --key "$APPLE_API_KEY" \
+  --key-id "$APPLE_API_KEY_ID" \
+  --issuer "$APPLE_API_ISSUER_ID" \
+  --wait
+xcrun stapler staple "$DMG"
+xcrun stapler validate "$DMG"
+
+echo "==> Update ZIP (app + aktualizace.sh)"
+ZIP="$DIST/Seznam-${VER}-macos.zip"
+ZIP_STAGE="$DIST/zip"
+rm -rf "$ZIP_STAGE" "$ZIP"
+mkdir -p "$ZIP_STAGE"
+ditto "$APP" "$ZIP_STAGE/Seznam.app"
+cp "$ROOT/tool/aktualizace.sh" "$ZIP_STAGE/"
+chmod +x "$ZIP_STAGE/aktualizace.sh"
+(
+  cd "$ZIP_STAGE"
+  zip -ry "$ZIP" Seznam.app aktualizace.sh
+)
+rm -rf "$ZIP_STAGE"
+
+echo "==> Ověření Gatekeeper"
+spctl --assess --verbose=4 --type execute "$APP" || true
+
+echo ""
+echo "Hotovo:"
+echo "  $DMG"
+echo "  $ZIP"
+
+if [[ "$DO_UPLOAD" -eq 1 ]]; then
+  TAG="v${VER}"
+  echo "==> gh release upload $TAG"
+  unset GITHUB_TOKEN
+  gh release upload "$TAG" "$DMG" "$ZIP" \
+    --repo shaman12345677/Seznam \
+    --clobber
+  echo "Nahráno na https://github.com/shaman12345677/Seznam/releases/tag/$TAG"
+fi

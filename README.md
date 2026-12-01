@@ -52,21 +52,34 @@ Repo musí být **veřejné**. Appka volá `GET /repos/{owner}/{name}/releases/l
 
 1. Zvedni `version:` v `pubspec.yaml` (např. `1.0.1+2`)
 2. Commit + tag `v1.0.1` a push tagu
-3. CI (`.github/workflows/release.yml`) sestaví a nahraje:
-   - `Seznam-1.0.1-macos.dmg` — instalátor (ikona `seznam.png`)
-   - `Seznam-1.0.1-macos.zip` — autoaktualizace (`Seznam.app` + `aktualizace.sh`)
-   - `Seznam-1.0.1-win-x64-setup.exe` — Inno instalátor (ikona appky)
-   - `Seznam-1.0.1-win-x64.zip` — autoaktualizace + `aktualizace.ps1`
-4. Na macOS/Windows appka nabídne **Aktualizovat teď** (stažení ZIP → skript → restart)
-5. iOS otevře stránku release (bez tiché instalace)
+3. CI nahraje **Windows**:
+   - `Seznam-1.0.1-win-x64-setup.exe`
+   - `Seznam-1.0.1-win-x64.zip`
+4. **macOS** (lokálně, Developer ID + Podpis API klíč):
+
+```bash
+# volitelně: cp tool/.env.notarize.example tool/.env.notarize
+./tool/notarize_macos.sh --upload
+```
+
+   Výstup v `/tmp/seznam-dist/`: notarizovaný `*-macos.dmg` + `*-macos.zip` → `gh release upload`.
+
+5. Na macOS/Windows appka nabídne **Aktualizovat teď** (ZIP → skript → restart)
+6. iOS otevře stránku release (bez tiché instalace)
 
 Výchozí repo v appce: `shaman12345677/Seznam`.
 
 Pro **povinnou** aktualizaci dejte do body release text `[mandatory]`.
 
-### macOS podepisování / notarizace
+### macOS notarizace (ověření)
 
-Release ZIP z CI je nepodepsaný, pokud nepřidáte certifikáty do secrets. Pro Gatekeeper použijte vlastní notarizační postup (Developer ID) před publikací assetu.
+Credentials: složka `Podpis` (`AuthKey_248C9LR3S4.p8`, Team `5VL45NGMHA`). Certifikát v Keychainu: Developer ID Application.
+
+```bash
+xcrun stapler validate /tmp/seznam-dist/Seznam.app
+spctl --assess --verbose=4 --type execute /tmp/seznam-dist/Seznam.app
+# očekávej: accepted / Notarized Developer ID
+```
 
 ## Ikona
 
