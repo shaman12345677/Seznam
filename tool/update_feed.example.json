@@ -1,0 +1,10 @@
+{
+  "_comment": "Legacy JSON feed — nahrazeno GitHub Releases. Ponecháno jen jako poznámka.",
+  "githubRepo": "owner/seznam",
+  "tag": "v1.0.1",
+  "assets": {
+    "macos": "Seznam-1.0.1-macos.zip",
+    "windows": "Seznam-1.0.1-win-x64.zip"
+  },
+  "mandatoryHint": "Do body release přidej [mandatory] pro povinnou aktualizaci."
+}

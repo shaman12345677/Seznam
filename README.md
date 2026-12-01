@@ -1,0 +1,83 @@
+# Seznam
+
+Šifrovaná databáze počítačů a uživatelů pro macOS, Windows a iOS.
+
+**Copyright © 2026 Tomáš Samek.** Všechna práva vyhrazena.
+
+## Funkce
+
+- Vault soubor `seznam.vault` šifrovaný hlavním heslem (Argon2id + AES-256-GCM)
+- Uložení ve složce OneDrive / Google Drive (cloud synchronizuje soubor sám)
+- Vyhledávání počítačů a uživatelů
+- Detail s IP, MAC, umístěním, hesly, čipy a licencemi
+- Import z Excel/TXT/CSV
+- Export dat (Excel / CSV ZIP) a záloha vaultu
+- Ruční přidání / úprava / smazání
+- Autoaktualizace z GitHub Releases (macOS, Windows)
+- Biometrické odemčení: Face ID / Touch ID (iOS, macOS), Windows Hello
+
+## Sync (OneDrive)
+
+- **Mac/Windows:** vault musí ležet ve složce OneDrive / Google Drive — cloud syncuje soubor sám.
+- **iOS:** úložiště appky OneDrive **nesyncuje**. Vault vyberte ve **Files → OneDrive** (stejný `seznam.vault` jako na Macu). Volba „Jen v telefonu“ = bez sync.
+
+## Spuštění (Mac)
+
+```bash
+flutter pub get
+flutter run -d macos
+```
+
+## První spuštění
+
+1. **Vytvořit nový vault** → vyberte složku v OneDrive nebo Google Drive
+2. Zvolte silné hlavní heslo (min. 8 znaků)
+3. **Import** → načtěte např.:
+   - `kody cipu.txt`
+   - `kody skolka-Admin-Pc.xlsx`
+   - `číslovací_plán.xlsx`
+   - volitelně `mac.txt`, `Office - Pc.xlsx`
+
+## Aktualizace (GitHub Releases)
+
+Repo musí být **veřejné**. Appka volá `GET /repos/{owner}/{name}/releases/latest`.
+
+### Nastavení v appce
+
+- **Nastavení → Aktualizace → GitHub repo** = `owner/seznam`
+- nebo build: `--dart-define=SEZNAM_GITHUB_REPO=owner/seznam`
+- Automatická kontrola po odemčení (max. 1× / 24 h), vypínatelné přepínačem
+
+### Vydání nové verze
+
+1. Zvedni `version:` v `pubspec.yaml` (např. `1.0.1+2`)
+2. Commit + tag `v1.0.1` a push tagu
+3. CI (`.github/workflows/release.yml`) sestaví a nahraje:
+   - `Seznam-1.0.1-macos.dmg` — instalátor (ikona `seznam.png`)
+   - `Seznam-1.0.1-macos.zip` — autoaktualizace (`Seznam.app` + `aktualizace.sh`)
+   - `Seznam-1.0.1-win-x64-setup.exe` — Inno instalátor (ikona appky)
+   - `Seznam-1.0.1-win-x64.zip` — autoaktualizace + `aktualizace.ps1`
+4. Na macOS/Windows appka nabídne **Aktualizovat teď** (stažení ZIP → skript → restart)
+5. iOS otevře stránku release (bez tiché instalace)
+
+Výchozí repo v appce: `shaman12345677/Seznam`.
+
+Pro **povinnou** aktualizaci dejte do body release text `[mandatory]`.
+
+### macOS podepisování / notarizace
+
+Release ZIP z CI je nepodepsaný, pokud nepřidáte certifikáty do secrets. Pro Gatekeeper použijte vlastní notarizační postup (Developer ID) před publikací assetu.
+
+## Ikona
+
+Zdroj: `assets/icon/seznam.png` (1024×1024). Generování:
+
+```bash
+dart run flutter_launcher_icons
+```
+
+## Bezpečnost
+
+- Hesla a klíče jsou uvnitř šifrovaného vaultu
+- Nastavitelný auto-zámek po nečinnosti
+- Master heslo se nikde neukládá v plain textu

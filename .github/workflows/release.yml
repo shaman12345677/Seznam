@@ -1,0 +1,157 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build macOS
+        run: flutter build macos --release
+
+      - name: Pack zip + DMG
+        run: |
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"
+          APP="build/macos/Build/Products/Release/Seznam.app"
+          STAGE="dist/macos"
+          ZIP="Seznam-${VER}-macos.zip"
+          DMG="Seznam-${VER}-macos.dmg"
+          rm -rf "$STAGE" "$ZIP" "$DMG" dist/dmg
+          mkdir -p "$STAGE" dist/dmg
+          cp -R "$APP" "$STAGE/"
+          cp tool/aktualizace.sh "$STAGE/"
+          chmod +x "$STAGE/aktualizace.sh"
+          (cd "$STAGE" && zip -ry "$GITHUB_WORKSPACE/$ZIP" Seznam.app aktualizace.sh)
+
+          # Volume icon for DMG from seznam.png
+          ICONSET="dist/Seznam.iconset"
+          rm -rf "$ICONSET"
+          mkdir -p "$ICONSET"
+          for s in 16 32 128 256 512; do
+            sips -z $s $s assets/icon/seznam.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+            sips -z $((s*2)) $((s*2)) assets/icon/seznam.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$ICONSET" -o dist/Seznam.icns
+
+          cp -R "$APP" dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          # Staging DMG
+          hdiutil create -volname "Seznam" -srcfolder dist/dmg -ov -format UDRW dist/pack.dmg
+          DEVICE=$(hdiutil attach -readwrite -noverify dist/pack.dmg | awk '/\/Volumes\//{print $1; exit}')
+          MOUNT="/Volumes/Seznam"
+          # Wait for mount
+          for i in $(seq 1 30); do [[ -d "$MOUNT" ]] && break; sleep 0.5; done
+          # Set volume icon
+          cp dist/Seznam.icns "$MOUNT/.VolumeIcon.icns"
+          SetFile -c icnC "$MOUNT/.VolumeIcon.icns" 2>/dev/null || true
+          SetFile -a C "$MOUNT" 2>/dev/null || true
+          hdiutil detach "$DEVICE" || hdiutil detach "$MOUNT" -force
+          hdiutil convert dist/pack.dmg -format UDZO -imagekey zlib-level=9 -o "$DMG"
+          rm -f dist/pack.dmg
+          ls -la "$ZIP" "$DMG"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: |
+            Seznam-*-macos.zip
+            Seznam-*-macos.dmg
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build Windows
+        run: flutter build windows --release
+
+      - name: Pack zip
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          $src = "build\windows\x64\runner\Release"
+          Copy-Item "tool\aktualizace.ps1" -Destination $src -Force
+          $out = "Seznam-$ver-win-x64.zip"
+          if (Test-Path $out) { Remove-Item $out }
+          Compress-Archive -Path "$src\*" -DestinationPath $out
+          Get-Item $out
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DMyAppVersion=$ver" "tool\seznam.iss"
+          Get-ChildItem dist\*.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: |
+            Seznam-*-win-x64.zip
+            dist/Seznam-*-win-x64-setup.exe
+
+  publish:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME}"
+          NOTES="Seznam ${VER#v}
+
+          **Instalace (poprvé)**
+          - macOS: \`*-macos.dmg\`
+          - Windows: \`*-win-x64-setup.exe\`
+
+          **Autoaktualizace** (appka stahuje ZIP)
+          - \`*-macos.zip\`
+          - \`*-win-x64.zip\`
+
+          Pro povinnou aktualizaci přidejte do popisu release \`[mandatory]\`."
+          mapfile -t FILES < <(find artifacts -type f \( -name '*.zip' -o -name '*.dmg' -o -name '*.exe' \))
+          gh release create "$VER" "${FILES[@]}" \
+            --title "Seznam ${VER#v}" \
+            --notes "$NOTES"

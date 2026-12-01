@@ -1,0 +1,384 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
+
+import 'vault_crypto.dart';
+
+const vaultPathKey = 'vault_path';
+const vaultFileName = 'seznam.vault';
+
+class VaultStore {
+  VaultStore();
+
+  Database? _db;
+  String? _password;
+  String? _vaultPath;
+  String? _tempDbPath;
+  DateTime? lastSavedAt;
+  DateTime? _vaultFileMtime;
+  bool hasUnresolvedConflict = false;
+  void Function()? onConflict;
+
+  Database get db {
+    final database = _db;
+    if (database == null) {
+      throw StateError('Vault není odemčený.');
+    }
+    return database;
+  }
+
+  bool get isUnlocked => _db != null;
+  String? get vaultPath => _vaultPath;
+
+  static Future<String?> loadSavedVaultPath() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(vaultPathKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveVaultPath(String path) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(vaultPathKey, path);
+    } catch (_) {
+      // Ignored in unit tests without plugin bindings.
+    }
+  }
+
+  Future<void> createVault({
+    required String directory,
+    required String password,
+  }) async {
+    final vaultPath = p.join(directory, vaultFileName);
+    if (await File(vaultPath).exists()) {
+      throw const VaultException('Vault soubor v této složce už existuje.');
+    }
+
+    final tempPath = await _prepareTempDb();
+    final database = await openDatabase(
+      tempPath,
+      version: 1,
+      onCreate: (db, version) async {
+        await _createSchema(db);
+      },
+    );
+
+    _db = database;
+    _password = password;
+    _vaultPath = vaultPath;
+    _tempDbPath = tempPath;
+    hasUnresolvedConflict = false;
+    await saveVaultPath(vaultPath);
+    await persist(force: true);
+  }
+
+  Future<void> unlock({
+    required String vaultPath,
+    required String password,
+  }) async {
+    final file = File(vaultPath);
+    if (!await file.exists()) {
+      throw const VaultException('Vault soubor nebyl nalezen.');
+    }
+
+    final encrypted = await file.readAsBytes();
+    final plaintext = await VaultCrypto.decrypt(encrypted, password);
+    final tempPath = await _prepareTempDb();
+    await File(tempPath).writeAsBytes(plaintext, flush: true);
+
+    final database = await openDatabase(tempPath);
+    await _ensureSchema(database);
+
+    _db = database;
+    _password = password;
+    _vaultPath = vaultPath;
+    _tempDbPath = tempPath;
+    hasUnresolvedConflict = false;
+    await saveVaultPath(vaultPath);
+    _vaultFileMtime = await file.lastModified();
+    lastSavedAt = _vaultFileMtime;
+  }
+
+  /// True when the vault file on disk differs from what we last read/wrote.
+  Future<bool> hasExternalChange() async {
+    final vaultPath = _vaultPath;
+    final known = _vaultFileMtime;
+    if (vaultPath == null || known == null) return false;
+    final file = File(vaultPath);
+    if (!await file.exists()) return false;
+    final current = await file.lastModified();
+    return current.millisecondsSinceEpoch != known.millisecondsSinceEpoch;
+  }
+
+  Future<void> persist({bool force = false}) async {
+    final database = _db;
+    final password = _password;
+    final vaultPath = _vaultPath;
+    final tempPath = _tempDbPath;
+    if (database == null ||
+        password == null ||
+        vaultPath == null ||
+        tempPath == null) {
+      return;
+    }
+
+    if (!force && await hasExternalChange()) {
+      hasUnresolvedConflict = true;
+      onConflict?.call();
+      throw const VaultConflictException();
+    }
+
+    // Close so WAL is flushed into the main DB file, then reopen.
+    await database.close();
+    final bytes = await File(tempPath).readAsBytes();
+    final encrypted =
+        await VaultCrypto.encrypt(Uint8List.fromList(bytes), password);
+
+    final target = File(vaultPath);
+    if (await target.exists()) {
+      // Keep previous cloud/local copy before overwrite (esp. conflict force).
+      try {
+        final bak = File('$vaultPath.bak');
+        await target.copy(bak.path);
+      } catch (_) {}
+    }
+    final tmp = File('$vaultPath.tmp');
+    await tmp.writeAsBytes(encrypted, flush: true);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await tmp.rename(vaultPath);
+
+    _db = await openDatabase(tempPath);
+    _vaultFileMtime = await File(vaultPath).lastModified();
+    lastSavedAt = _vaultFileMtime;
+    hasUnresolvedConflict = false;
+  }
+
+  /// Discard in-memory DB and reload encrypted vault from disk.
+  Future<void> reloadFromDisk() async {
+    final vaultPath = _vaultPath;
+    final password = _password;
+    if (vaultPath == null || password == null) {
+      throw const VaultException('Vault není odemčený.');
+    }
+    final oldTemp = _tempDbPath;
+    if (_db != null) {
+      await _db!.close();
+      _db = null;
+    }
+    if (oldTemp != null) {
+      final f = File(oldTemp);
+      if (await f.exists()) await f.delete();
+    }
+    await unlock(vaultPath: vaultPath, password: password);
+  }
+
+  Future<void> changePassword(String newPassword) async {
+    if (_db == null) throw StateError('Vault není odemčený.');
+    _password = newPassword;
+    await persist(force: true);
+  }
+
+  /// Current vault password while unlocked (for enabling biometric unlock).
+  String? get unlockedPassword => _password;
+
+  Future<void> lock() async {
+    final database = _db;
+    if (database != null) {
+      try {
+        await persist();
+      } on VaultConflictException {
+        // Prefer locking even if cloud conflict; local edits may be lost.
+      } catch (_) {
+        // still lock
+      }
+      await database.close();
+    }
+    final tempPath = _tempDbPath;
+    if (tempPath != null) {
+      final f = File(tempPath);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    }
+    _db = null;
+    _password = null;
+    _tempDbPath = null;
+    _vaultFileMtime = null;
+    hasUnresolvedConflict = false;
+  }
+
+  /// Override for tests without path_provider plugins.
+  static Directory Function()? tempDirectoryOverride;
+
+  Future<String> _prepareTempDb() async {
+    final dir = tempDirectoryOverride != null
+        ? tempDirectoryOverride!()
+        : await getTemporaryDirectory();
+    final path = p.join(
+      dir.path,
+      'seznam_unlocked_${DateTime.now().microsecondsSinceEpoch}.db',
+    );
+    final existing = File(path);
+    if (await existing.exists()) {
+      await existing.delete();
+    }
+    return path;
+  }
+
+  Future<void> _createSchema(Database db) async {
+    await db.execute('''
+CREATE TABLE persons (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT,
+  email TEXT,
+  login TEXT,
+  department TEXT,
+  workplace TEXT,
+  role TEXT,
+  note TEXT,
+  active INTEGER NOT NULL DEFAULT 1
+)''');
+    await db.execute('''
+CREATE TABLE access_codes (
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  value TEXT NOT NULL,
+  FOREIGN KEY(person_id) REFERENCES persons(id) ON DELETE CASCADE
+)''');
+    await db.execute('''
+CREATE TABLE devices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  ip TEXT,
+  mac TEXT,
+  building TEXT,
+  door TEXT,
+  floor TEXT,
+  site TEXT,
+  note TEXT
+)''');
+    await db.execute('''
+CREATE TABLE credentials (
+  id TEXT PRIMARY KEY,
+  person_id TEXT,
+  device_id TEXT,
+  label TEXT NOT NULL,
+  username TEXT,
+  secret TEXT NOT NULL,
+  FOREIGN KEY(person_id) REFERENCES persons(id) ON DELETE CASCADE,
+  FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+)''');
+    await db.execute('''
+CREATE TABLE licenses (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  key TEXT NOT NULL,
+  FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+)''');
+    await db.execute('''
+CREATE TABLE locations (
+  id TEXT PRIMARY KEY,
+  door TEXT NOT NULL,
+  room TEXT,
+  building TEXT,
+  inventory_note TEXT,
+  site TEXT
+)''');
+    await db.execute('''
+CREATE TABLE person_devices (
+  person_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  PRIMARY KEY(person_id, device_id),
+  FOREIGN KEY(person_id) REFERENCES persons(id) ON DELETE CASCADE,
+  FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+)''');
+    await _createCustomTables(db);
+    await db.execute('''
+CREATE TABLE meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+)''');
+    await db.insert('meta', {
+      'key': 'created_at',
+      'value': DateTime.now().toIso8601String(),
+    });
+  }
+
+  Future<void> _createCustomTables(Database db) async {
+    await db.execute('''
+CREATE TABLE IF NOT EXISTS custom_sections (
+  id TEXT PRIMARY KEY,
+  person_id TEXT,
+  device_id TEXT,
+  title TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY(person_id) REFERENCES persons(id) ON DELETE CASCADE,
+  FOREIGN KEY(device_id) REFERENCES devices(id) ON DELETE CASCADE
+)''');
+    await db.execute('''
+CREATE TABLE IF NOT EXISTS custom_fields (
+  id TEXT PRIMARY KEY,
+  section_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  value TEXT NOT NULL,
+  is_secret INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY(section_id) REFERENCES custom_sections(id) ON DELETE CASCADE
+)''');
+  }
+
+  Future<void> _ensureSchema(Database db) async {
+    final tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='persons'",
+    );
+    if (tables.isEmpty) {
+      await _createSchema(db);
+      return;
+    }
+    await _migratePersonsColumns(db);
+    await _createCustomTables(db);
+    await _migrateCustomSectionOrder(db);
+  }
+
+  Future<void> _migratePersonsColumns(Database db) async {
+    final info = await db.rawQuery('PRAGMA table_info(persons)');
+    final cols = info.map((r) => r['name'] as String).toSet();
+    for (final col in ['email', 'login', 'department', 'workplace']) {
+      if (!cols.contains(col)) {
+        await db.execute('ALTER TABLE persons ADD COLUMN $col TEXT');
+      }
+    }
+  }
+
+  Future<void> _migrateCustomSectionOrder(Database db) async {
+    final info = await db.rawQuery('PRAGMA table_info(custom_sections)');
+    if (info.isEmpty) return;
+    final cols = info.map((r) => r['name'] as String).toSet();
+    if (!cols.contains('sort_order')) {
+      await db.execute(
+        'ALTER TABLE custom_sections ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
+      );
+      final rows = await db.query('custom_sections', orderBy: 'title COLLATE NOCASE');
+      for (var i = 0; i < rows.length; i++) {
+        await db.update(
+          'custom_sections',
+          {'sort_order': i},
+          where: 'id = ?',
+          whereArgs: [rows[i]['id']],
+        );
+      }
+    }
+  }
+}
