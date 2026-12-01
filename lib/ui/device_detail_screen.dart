@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../data/repository.dart';
+import '../export/record_share.dart';
 import '../models/device.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -47,6 +48,15 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Sdílet',
+            icon: const Icon(Icons.share),
+            onPressed: () async {
+              final detail = await _future;
+              if (!context.mounted) return;
+              await shareDeviceDetail(context, detail);
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.edit_outlined),
             onPressed: () async {
               final detail = await _future;
@@ -88,12 +98,24 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(
-                d.device.name,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.accent(context),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      d.device.name,
+                      style:
+                          Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.accent(context),
+                              ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Kopírovat název',
+                    onPressed: () => copyToClipboard(context, d.device.name),
+                    icon: const Icon(Icons.copy, size: 18),
+                  ),
+                ],
               ),
               Text(
                 Device.typeLabels[d.device.type] ?? d.device.type,
@@ -104,8 +126,8 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                 title: 'Síť a umístění',
                 child: Column(
                   children: [
-                    InfoLine('IP', d.device.ip, copyable: true),
-                    InfoLine('MAC', d.device.mac, copyable: true),
+                    InfoLine('IP', d.device.ip),
+                    InfoLine('MAC', d.device.mac),
                     InfoLine('Site', d.device.site),
                     InfoLine('Budova', d.device.building),
                     InfoLine('Dveře', d.device.door),
@@ -390,6 +412,12 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      IconButton(
+                                        tooltip: 'Kopírovat',
+                                        icon: const Icon(Icons.copy),
+                                        onPressed: () =>
+                                            copyToClipboard(context, f.value),
+                                      ),
                                       IconButton(
                                         tooltip: 'Upravit',
                                         icon: const Icon(Icons.edit_outlined),

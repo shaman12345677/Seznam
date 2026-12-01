@@ -117,16 +117,24 @@ class _HomeScreenState extends State<HomeScreen> {
     await state.refreshSearch();
   }
 
+  String _fmtTime(DateTime? t) =>
+      t == null ? 'neznámé' : DateFormat('d.M. HH:mm').format(t);
+
   Future<void> _resolveConflict(AppState state) async {
+    final local = state.store.lastSavedAt ?? state.store.knownVaultFileMtime;
+    final disk = await state.store.vaultFileMtime();
+    if (!mounted) return;
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Konflikt vaultu'),
-        content: const Text(
+        content: Text(
           'Soubor seznam.vault na disku se změnil (typicky OneDrive / Google Drive), '
-          'zatímco aplikace měla otevřenou starší verzi.\n\n'
-          'Přepsat — uloží lokální změny do cloudu (před přepisem vznikne seznam.vault.bak).\n'
-          'Znovu načíst — zahodí neuložené lokální změny a načte soubor z disku.',
+          'zatímco aplikace měla otevřenou jinou verzi.\n\n'
+          'Lokálně uloženo: ${_fmtTime(local)}\n'
+          'Soubor na disku: ${_fmtTime(disk)}\n\n'
+          '„Uložit moji verzi“ zapíše lokální změny (vedle vaultu vznikne seznam.vault.bak).\n'
+          '„Načíst z disku“ zahodí neuložené lokální změny a načte soubor z disku.',
         ),
         actions: [
           TextButton(
@@ -135,11 +143,11 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'reload'),
-            child: const Text('Znovu načíst'),
+            child: const Text('Načíst z disku'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, 'overwrite'),
-            child: const Text('Přepsat'),
+            child: const Text('Uložit moji verzi'),
           ),
         ],
       ),
@@ -155,7 +163,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              choice == 'overwrite' ? 'Vault přepsán' : 'Vault znovu načten',
+              choice == 'overwrite'
+                  ? 'Vault uložen (vzniklo .vault.bak)'
+                  : 'Vault načten z disku',
             ),
           ),
         );
@@ -210,21 +220,30 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (state.store.hasUnresolvedConflict)
-                  MaterialBanner(
-                    content: const Text(
-                      'Vault na disku se změnil (sync). Lokální změny nejsou uložené. '
-                      'Při přepisu vznikne .vault.bak.',
-                    ),
-                    leading: Icon(
-                      Icons.warning_amber_rounded,
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => _resolveConflict(state),
-                        child: const Text('Vyřešit'),
-                      ),
-                    ],
+                  FutureBuilder<DateTime?>(
+                    future: state.store.vaultFileMtime(),
+                    builder: (context, snap) {
+                      final local = state.store.lastSavedAt ??
+                          state.store.knownVaultFileMtime;
+                      final disk = snap.data;
+                      return MaterialBanner(
+                        content: Text(
+                          'Vault na disku se změnil (sync). '
+                          'Lokálně: ${_fmtTime(local)} · na disku: ${_fmtTime(disk)}. '
+                          'Uložení vytvoří seznam.vault.bak.',
+                        ),
+                        leading: Icon(
+                          Icons.warning_amber_rounded,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => _resolveConflict(state),
+                            child: const Text('Vyřešit'),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
@@ -365,24 +384,54 @@ class _HomeScreenState extends State<HomeScreen> {
                     onSelectionChanged: (s) => state.setScope(s.first),
                   ),
                 ),
-                if (state.searchScope != SearchScope.devices) ...[
-                  const SizedBox(height: 8),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FilterChip(
-                        label: Text(
-                          state.hideInactivePeople
-                              ? 'Skrýt neaktivní'
-                              : 'Včetně neaktivních',
-                        ),
-                        selected: state.hideInactivePeople,
-                        onSelected: (v) => state.setHideInactivePeople(v),
-                      ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        if (state.searchScope != SearchScope.devices) ...[
+                          FilterChip(
+                            label: Text(
+                              state.hideInactivePeople
+                                  ? 'Skrýt neaktivní'
+                                  : 'Včetně neaktivních',
+                            ),
+                            selected: state.hideInactivePeople,
+                            onSelected: (v) => state.setHideInactivePeople(v),
+                          ),
+                          const SizedBox(width: 8),
+                          FilterChip(
+                            label: const Text('Jen s čipem'),
+                            selected: state.onlyWithAccessCode,
+                            onSelected: (v) => state.setOnlyWithAccessCode(v),
+                          ),
+                        ],
+                        if (state.searchScope != SearchScope.people &&
+                            state.deviceSites.isNotEmpty) ...[
+                          if (state.searchScope != SearchScope.devices)
+                            const SizedBox(width: 8),
+                          ...state.deviceSites.map((site) {
+                            final selected = state.deviceSiteFilter == site;
+                            final label =
+                                site.isEmpty ? 'Bez areálu' : site;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: FilterChip(
+                                label: Text(label),
+                                selected: selected,
+                                onSelected: (on) => state.setDeviceSiteFilter(
+                                  on ? site : null,
+                                ),
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
                     ),
                   ),
-                ],
+                ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: state.results.isEmpty

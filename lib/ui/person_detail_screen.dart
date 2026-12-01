@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../data/repository.dart';
+import '../export/record_share.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import 'device_detail_screen.dart';
@@ -45,6 +46,15 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
               Navigator.of(context).popUntil((route) => route.isFirst),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Sdílet',
+            icon: const Icon(Icons.share),
+            onPressed: () async {
+              final detail = await _future;
+              if (!context.mounted) return;
+              await sharePersonDetail(context, detail);
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             onPressed: () async {
@@ -93,12 +103,24 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(
-                d.person.name,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.accent(context),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      d.person.name,
+                      style:
+                          Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.accent(context),
+                              ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Kopírovat jméno',
+                    onPressed: () => copyToClipboard(context, d.person.name),
+                    icon: const Icon(Icons.copy, size: 18),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               SectionCard(
@@ -106,9 +128,9 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
                 child: Column(
                   children: [
                     InfoLine('Role', d.person.role),
-                    InfoLine('Telefon', d.person.phone, copyable: true),
-                    InfoLine('E-mail', d.person.email, copyable: true),
-                    InfoLine('Login', d.person.login, copyable: true),
+                    InfoLine('Telefon', d.person.phone),
+                    InfoLine('E-mail', d.person.email),
+                    InfoLine('Login', d.person.login),
                     InfoLine('Oddělení', d.person.department),
                     InfoLine('Pracoviště', d.person.workplace),
                     InfoLine('Aktivní', d.person.active ? 'Ano' : 'Ne'),
@@ -172,6 +194,12 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                IconButton(
+                                  tooltip: 'Kopírovat',
+                                  icon: const Icon(Icons.copy),
+                                  onPressed: () =>
+                                      copyToClipboard(context, c.value),
+                                ),
                                 IconButton(
                                   tooltip: 'Upravit',
                                   icon: const Icon(Icons.edit_outlined),
@@ -406,6 +434,12 @@ class _PersonDetailScreenState extends State<PersonDetailScreen> {
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      IconButton(
+                                        tooltip: 'Kopírovat',
+                                        icon: const Icon(Icons.copy),
+                                        onPressed: () =>
+                                            copyToClipboard(context, f.value),
+                                      ),
                                       IconButton(
                                         tooltip: 'Upravit',
                                         icon: const Icon(Icons.edit_outlined),

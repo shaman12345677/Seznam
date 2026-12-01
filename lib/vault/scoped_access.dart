@@ -7,7 +7,7 @@ const _bookmarkKey = 'vault_security_scoped_bookmark';
 
 /// iOS security-scoped bookmarks so vault in OneDrive/Files stays accessible.
 class ScopedAccess {
-  static const _channel = MethodChannel('cz.zsmik.seznam/scoped_access');
+  static const _channel = MethodChannel('cz.samekt.seznam/scoped_access');
 
   static bool get isNeeded => Platform.isIOS;
 

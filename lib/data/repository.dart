@@ -90,6 +90,8 @@ class Repository {
     SearchScope scope, {
     bool hideInactivePeople = true,
     bool searchSecrets = false,
+    bool onlyWithAccessCode = false,
+    String? deviceSite,
   }) async {
     final q = query.trim().toLowerCase();
     final compact = compactKey(query);
@@ -97,6 +99,9 @@ class Repository {
     final compactLike = compact.isEmpty ? null : '%$compact%';
     final hits = <SearchHit>[];
     final activeClause = hideInactivePeople ? 'AND p.active = 1' : '';
+    final accessCodeClause = onlyWithAccessCode
+        ? 'AND EXISTS (SELECT 1 FROM access_codes ac WHERE ac.person_id = p.id)'
+        : '';
     final personSecretClause = searchSecrets
         ? 'OR lower(ifnull(c.secret,\'\')) LIKE ? OR lower(ifnull(cf.value,\'\')) LIKE ?'
         : '';
@@ -105,12 +110,21 @@ class Repository {
         ? 'OR lower(ifnull(c.secret,\'\')) LIKE ? OR lower(l.key) LIKE ? OR lower(ifnull(cf.value,\'\')) LIKE ?'
         : 'OR lower(l.key) LIKE ?';
     final deviceArgCount = searchSecrets ? 15 : 13;
+    final siteFilter = deviceSite;
+    final siteClause = siteFilter == null
+        ? ''
+        : siteFilter.isEmpty
+            ? "AND ifnull(trim(d.site),'') = ''"
+            : 'AND ifnull(d.site,\'\') = ?';
+    final siteArgs = <Object?>[
+      if (siteFilter != null && siteFilter.isNotEmpty) siteFilter,
+    ];
 
     if (scope == SearchScope.all || scope == SearchScope.people) {
       final people = q.isEmpty
           ? await store.db.rawQuery('''
 SELECT p.* FROM persons p
-WHERE 1=1 $activeClause
+WHERE 1=1 $activeClause $accessCodeClause
 ORDER BY p.name COLLATE NOCASE
 ''')
           : await store.db.rawQuery('''
@@ -119,7 +133,7 @@ LEFT JOIN access_codes a ON a.person_id = p.id
 LEFT JOIN credentials c ON c.person_id = p.id
 LEFT JOIN custom_sections cs ON cs.person_id = p.id
 LEFT JOIN custom_fields cf ON cf.section_id = cs.id
-WHERE (1=1 $activeClause) AND (
+WHERE (1=1 $activeClause $accessCodeClause) AND (
    lower(p.name) LIKE ? OR lower(ifnull(p.phone,'')) LIKE ?
    OR lower(ifnull(p.email,'')) LIKE ? OR lower(ifnull(p.login,'')) LIKE ?
    OR lower(ifnull(p.department,'')) LIKE ? OR lower(ifnull(p.workplace,'')) LIKE ?
@@ -161,14 +175,19 @@ ORDER BY p.name COLLATE NOCASE
 
     if (scope == SearchScope.all || scope == SearchScope.devices) {
       final devices = q.isEmpty
-          ? await store.db.query('devices', orderBy: 'name COLLATE NOCASE')
+          ? await store.db.rawQuery('''
+SELECT d.* FROM devices d
+WHERE 1=1 $siteClause
+ORDER BY d.name COLLATE NOCASE
+''', siteArgs)
           : await store.db.rawQuery('''
 SELECT DISTINCT d.* FROM devices d
 LEFT JOIN credentials c ON c.device_id = d.id
 LEFT JOIN licenses l ON l.device_id = d.id
 LEFT JOIN custom_sections cs ON cs.device_id = d.id
 LEFT JOIN custom_fields cf ON cf.section_id = cs.id
-WHERE lower(d.name) LIKE ? OR lower(ifnull(d.ip,'')) LIKE ?
+WHERE (1=1 $siteClause) AND (
+   lower(d.name) LIKE ? OR lower(ifnull(d.ip,'')) LIKE ?
    OR lower(ifnull(d.mac,'')) LIKE ? OR lower(ifnull(d.door,'')) LIKE ?
    OR lower(ifnull(d.building,'')) LIKE ? OR lower(ifnull(d.site,'')) LIKE ?
    OR lower(ifnull(d.note,'')) LIKE ? OR lower(d.type) LIKE ?
@@ -180,8 +199,10 @@ WHERE lower(d.name) LIKE ? OR lower(ifnull(d.ip,'')) LIKE ?
    OR ${_sqlCompact('ifnull(d.ip,\'\')')} LIKE ?
    OR ${_sqlCompact('ifnull(d.mac,\'\')')} LIKE ?
    OR ${_sqlCompact('ifnull(d.door,\'\')')} LIKE ?
+)
 ORDER BY d.name COLLATE NOCASE
 ''', [
+              ...siteArgs,
               ...List.filled(deviceArgCount, like),
               compactLike ?? like,
               compactLike ?? like,
@@ -557,6 +578,30 @@ ORDER BY title COLLATE NOCASE''',
     await _maybePersist();
   }
 
+  /// Creates a section from a built-in preset (empty field values).
+  Future<CustomSection> addSectionFromPreset({
+    required SectionPresetSpec preset,
+    String? toPersonId,
+    String? toDeviceId,
+  }) async {
+    final section = await addCustomSection(CustomSection(
+      id: _uuid.v4(),
+      personId: toPersonId,
+      deviceId: toDeviceId,
+      title: preset.title,
+    ));
+    for (final field in preset.fields) {
+      await addCustomField(CustomField(
+        id: _uuid.v4(),
+        sectionId: section.id,
+        label: field.label,
+        value: '',
+        isSecret: field.isSecret,
+      ));
+    }
+    return section;
+  }
+
   /// Copies section title + empty fields (labels/secret flags) onto another entity.
   Future<CustomSection> copySectionTemplate({
     required String fromSectionId,
@@ -801,6 +846,17 @@ LIMIT 200
   }
 
   String newId() => _uuid.v4();
+
+  /// Distinct device sites for filter chips. Empty string = devices without site.
+  Future<List<String>> listDeviceSites() async {
+    final rows = await store.db.rawQuery('''
+SELECT DISTINCT ifnull(trim(site), '') AS site
+FROM devices
+ORDER BY CASE WHEN ifnull(trim(site), '') = '' THEN 1 ELSE 0 END,
+         site COLLATE NOCASE
+''');
+    return rows.map((r) => (r['site'] as String?) ?? '').toList();
+  }
 
   Future<({int persons, int devices})> counts() async {
     final p = firstIntValue(

@@ -16,8 +16,12 @@ const _themeModeKey = 'theme_mode';
 const _colorPaletteKey = 'color_palette';
 const _hideInactiveKey = 'hide_inactive_people';
 const _searchSecretsKey = 'search_secrets';
+const _onlyWithAccessCodeKey = 'only_with_access_code';
+const _deviceSiteFilterKey = 'device_site_filter';
 const _idleLockMinutesKey = 'idle_lock_minutes';
 const _lastUpdateCheckKey = 'last_update_check_ms';
+/// Sentinel stored in prefs when filtering devices without a site.
+const _deviceSiteEmptySentinel = '__empty__';
 
 class AppState extends ChangeNotifier {
   AppState() {
@@ -47,6 +51,10 @@ class AppState extends ChangeNotifier {
   ColorPalette colorPalette = ColorPalette.slate;
   bool hideInactivePeople = true;
   bool searchSecrets = false;
+  bool onlyWithAccessCode = false;
+  /// `null` = no site filter; `''` = devices without site; otherwise exact site.
+  String? deviceSiteFilter;
+  List<String> deviceSites = [];
   int idleLockMinutes = 15;
   UpdateCheckResult? pendingUpdate;
   bool offerBiometricSetup = false;
@@ -68,6 +76,15 @@ class AppState extends ChangeNotifier {
       colorPalette = ColorPaletteX.fromId(prefs.getString(_colorPaletteKey));
       hideInactivePeople = prefs.getBool(_hideInactiveKey) ?? true;
       searchSecrets = prefs.getBool(_searchSecretsKey) ?? false;
+      onlyWithAccessCode = prefs.getBool(_onlyWithAccessCodeKey) ?? false;
+      final rawSite = prefs.getString(_deviceSiteFilterKey);
+      if (rawSite == null) {
+        deviceSiteFilter = null;
+      } else if (rawSite == _deviceSiteEmptySentinel) {
+        deviceSiteFilter = '';
+      } else {
+        deviceSiteFilter = rawSite;
+      }
       idleLockMinutes = prefs.getInt(_idleLockMinutesKey) ?? 15;
       if (idleLockMinutes < 1) idleLockMinutes = 1;
       if (idleLockMinutes > 240) idleLockMinutes = 240;
@@ -84,6 +101,32 @@ class AppState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_hideInactiveKey, value);
+    } catch (_) {}
+  }
+
+  Future<void> setOnlyWithAccessCode(bool value) async {
+    onlyWithAccessCode = value;
+    notifyListeners();
+    await refreshSearch();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_onlyWithAccessCodeKey, value);
+    } catch (_) {}
+  }
+
+  Future<void> setDeviceSiteFilter(String? site) async {
+    deviceSiteFilter = site;
+    notifyListeners();
+    await refreshSearch();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (site == null) {
+        await prefs.remove(_deviceSiteFilterKey);
+      } else if (site.isEmpty) {
+        await prefs.setString(_deviceSiteFilterKey, _deviceSiteEmptySentinel);
+      } else {
+        await prefs.setString(_deviceSiteFilterKey, site);
+      }
     } catch (_) {}
   }
 
@@ -347,11 +390,14 @@ class AppState extends ChangeNotifier {
   Future<void> refreshSearch() async {
     final repo = repository;
     if (repo == null) return;
+    deviceSites = await repo.listDeviceSites();
     results = await repo.search(
       searchQuery,
       searchScope,
       hideInactivePeople: hideInactivePeople,
       searchSecrets: searchSecrets,
+      onlyWithAccessCode: onlyWithAccessCode,
+      deviceSite: deviceSiteFilter,
     );
     notifyListeners();
   }

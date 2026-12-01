@@ -28,6 +28,25 @@ flutter pub get
 flutter run -d macos
 ```
 
+## Instalace na iPhone (Xcode)
+
+Bundle ID: `cz.samekt.seznam` · Team: `5VL45NGMHA`
+
+1. Připoj iPhone (kabel nebo wireless) a odemkni ho.
+2. Připrav Flutter konfiguraci:
+
+```bash
+flutter pub get
+flutter build ios --config-only --flavor Seznam
+open ios/Seznam.xcworkspace
+```
+
+3. V Xcode: schéma/target **Seznam** (Release) → Signing & Capabilities → Team Samek, Bundle ID `cz.samekt.seznam`.
+4. Destination = tvůj iPhone → **Product → Run** (Release, ne Debug — Debug z plochy po vypnutí neběží).
+5. Na iPhonu jednou: Nastavení → Obecné → VPN a správa zařízení → důvěřovat vývojáři.
+
+Pozn.: Flutter CLI na iOS potřebuje `--flavor Seznam` (schéma už není `Runner`). Symlinky `ios/Runner` → `Seznam` jsou jen kvůli Flutter tooling.
+
 ## První spuštění
 
 1. **Vytvořit nový vault** → vyberte složku v OneDrive nebo Google Drive

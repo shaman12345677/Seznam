@@ -3,6 +3,17 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 
+Future<void> copyToClipboard(BuildContext context, String text) async {
+  final value = text.trim();
+  if (value.isEmpty) return;
+  await Clipboard.setData(ClipboardData(text: value));
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Zkopírováno')),
+    );
+  }
+}
+
 class SecretRow extends StatefulWidget {
   const SecretRow({
     super.key,
@@ -54,16 +65,15 @@ class _SecretRowState extends State<SecretRow> {
             onPressed: () => setState(() => _visible = !_visible),
             icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
           ),
+          if (widget.username != null && widget.username!.isNotEmpty)
+            IconButton(
+              tooltip: 'Kopírovat uživatele',
+              onPressed: () => copyToClipboard(context, widget.username!),
+              icon: const Icon(Icons.person_outline),
+            ),
           IconButton(
             tooltip: 'Kopírovat',
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: widget.secret));
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Zkopírováno')),
-                );
-              }
-            },
+            onPressed: () => copyToClipboard(context, widget.secret),
             icon: const Icon(Icons.copy),
           ),
           if (widget.onEdit != null)
@@ -132,7 +142,7 @@ class SectionCard extends StatelessWidget {
 }
 
 class InfoLine extends StatelessWidget {
-  const InfoLine(this.label, this.value, {super.key, this.copyable = false});
+  const InfoLine(this.label, this.value, {super.key, this.copyable = true});
 
   final String label;
   final String? value;
@@ -161,15 +171,9 @@ class InfoLine extends StatelessWidget {
           ),
           if (copyable)
             IconButton(
+              tooltip: 'Kopírovat',
               visualDensity: VisualDensity.compact,
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: value!));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Zkopírováno')),
-                  );
-                }
-              },
+              onPressed: () => copyToClipboard(context, value!),
               icon: const Icon(Icons.copy, size: 18),
             ),
         ],

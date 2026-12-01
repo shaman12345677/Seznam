@@ -290,41 +290,171 @@ Future<bool> showCopySectionTemplateDialog(
   final repo = context.read<AppState>().repository!;
   final templates = await repo.listSectionTemplates(forDevice: forDevice);
   if (!context.mounted) return false;
-  if (templates.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Zatím žádné šablony sekcí ve vaultu')),
-    );
-    return false;
-  }
-  final selected = await showDialog<CustomSectionDetail>(
+
+  final choice = await showDialog<_TemplateChoice>(
     context: context,
-    builder: (ctx) => SimpleDialog(
-      title: const Text('Šablona sekce'),
-      children: templates
-          .map(
-            (t) => SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, t),
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(t.section.title),
-                subtitle: Text(
-                  t.fields.isEmpty
-                      ? 'Bez polí'
-                      : t.fields.map((f) => f.label).join(', '),
-                ),
-              ),
-            ),
-          )
-          .toList(),
+    builder: (ctx) => _SectionTemplatePickerDialog(
+      vaultTemplates: templates,
+      presets: SectionPresets.specs(forDevice: forDevice),
     ),
   );
-  if (selected == null || !context.mounted) return false;
-  await repo.copySectionTemplate(
-    fromSectionId: selected.section.id,
-    toPersonId: personId,
-    toDeviceId: deviceId,
-  );
+  if (choice == null || !context.mounted) return false;
+
+  if (choice.vaultSectionId != null) {
+    await repo.copySectionTemplate(
+      fromSectionId: choice.vaultSectionId!,
+      toPersonId: personId,
+      toDeviceId: deviceId,
+    );
+  } else if (choice.preset != null) {
+    await repo.addSectionFromPreset(
+      preset: choice.preset!,
+      toPersonId: personId,
+      toDeviceId: deviceId,
+    );
+  }
   return true;
+}
+
+class _TemplateChoice {
+  const _TemplateChoice.vault(this.vaultSectionId) : preset = null;
+  const _TemplateChoice.preset(this.preset) : vaultSectionId = null;
+
+  final String? vaultSectionId;
+  final SectionPresetSpec? preset;
+}
+
+class _SectionTemplatePickerDialog extends StatefulWidget {
+  const _SectionTemplatePickerDialog({
+    required this.vaultTemplates,
+    required this.presets,
+  });
+
+  final List<CustomSectionDetail> vaultTemplates;
+  final List<SectionPresetSpec> presets;
+
+  @override
+  State<_SectionTemplatePickerDialog> createState() =>
+      _SectionTemplatePickerDialogState();
+}
+
+class _SectionTemplatePickerDialogState
+    extends State<_SectionTemplatePickerDialog> {
+  String _query = '';
+
+  bool _matches(String title, String fieldsSummary) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return title.toLowerCase().contains(q) ||
+        fieldsSummary.toLowerCase().contains(q);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vault = widget.vaultTemplates.where((t) {
+      final fields = t.fields.map((f) => f.label).join(', ');
+      return _matches(t.section.title, fields);
+    }).toList();
+    final presets = widget.presets.where((p) {
+      final fields = p.fields.map((f) => f.label).join(', ');
+      return _matches(p.title, fields);
+    }).toList();
+
+    return AlertDialog(
+      title: const Text('Šablona sekce'),
+      content: SizedBox(
+        width: 440,
+        height: 420,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Hledat',
+                prefixIcon: Icon(Icons.search),
+                isDense: true,
+              ),
+              onChanged: (v) => setState(() => _query = v),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView(
+                children: [
+                  if (vault.isNotEmpty) ...[
+                    Text(
+                      'Z vaultu',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.muted(context),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    ...vault.map(
+                      (t) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(t.section.title),
+                        subtitle: Text(
+                          t.fields.isEmpty
+                              ? 'Bez polí'
+                              : t.fields.map((f) => f.label).join(', '),
+                        ),
+                        onTap: () => Navigator.pop(
+                          context,
+                          _TemplateChoice.vault(t.section.id),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  Text(
+                    'Předpřipravené',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.muted(context),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  if (presets.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Nic nenalezeno',
+                        style: TextStyle(color: AppTheme.muted(context)),
+                      ),
+                    )
+                  else
+                    ...presets.map(
+                      (p) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(p.title),
+                        subtitle: Text(
+                          p.fields.isEmpty
+                              ? 'Bez polí'
+                              : p.fields.map((f) => f.label).join(', '),
+                        ),
+                        onTap: () => Navigator.pop(
+                          context,
+                          _TemplateChoice.preset(p),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Zrušit'),
+        ),
+      ],
+    );
+  }
 }
 
 Future<bool> showCredentialDialog(

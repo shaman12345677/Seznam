@@ -238,29 +238,113 @@ class CustomSection {
       );
 }
 
-/// Suggested section titles when adding a custom section.
+/// One suggested field inside a [SectionPresetSpec].
+class SectionPresetField {
+  const SectionPresetField(this.label, {this.isSecret = false});
+
+  final String label;
+  final bool isSecret;
+}
+
+/// Built-in section template (title + empty field labels).
+class SectionPresetSpec {
+  const SectionPresetSpec(this.title, this.fields);
+
+  final String title;
+  final List<SectionPresetField> fields;
+}
+
+/// Suggested section titles / field layouts when adding a custom section.
 class SectionPresets {
-  static const forPerson = [
-    'VPN',
-    'Office 365',
-    'E-mail',
-    'Bakaláři',
-    'Docházka',
-    'Wi‑Fi',
-    'Telefonní ústředna',
-    'Poznámky',
+  static const personSpecs = <SectionPresetSpec>[
+    SectionPresetSpec('VPN', [
+      SectionPresetField('Uživatel'),
+      SectionPresetField('Heslo', isSecret: true),
+      SectionPresetField('Server / profil'),
+    ]),
+    SectionPresetSpec('Office 365', [
+      SectionPresetField('Účet'),
+      SectionPresetField('Heslo', isSecret: true),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('E-mail', [
+      SectionPresetField('Adresa'),
+      SectionPresetField('Heslo', isSecret: true),
+      SectionPresetField('Server'),
+    ]),
+    SectionPresetSpec('Bakaláři', [
+      SectionPresetField('Login'),
+      SectionPresetField('Heslo', isSecret: true),
+    ]),
+    SectionPresetSpec('Docházka', [
+      SectionPresetField('Login'),
+      SectionPresetField('Heslo', isSecret: true),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('Wi‑Fi', [
+      SectionPresetField('SSID'),
+      SectionPresetField('Heslo', isSecret: true),
+    ]),
+    SectionPresetSpec('Telefonní ústředna', [
+      SectionPresetField('Číslo / linka'),
+      SectionPresetField('PIN', isSecret: true),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('Poznámky', [
+      SectionPresetField('Text'),
+    ]),
   ];
 
-  static const forDevice = [
-    'Hesla uživatelů',
-    'BIOS / UEFI',
-    'Remote Desktop',
-    'Záloha',
-    'Licence SW',
-    'Síť',
-    'Hardware',
-    'Poznámky',
+  static const deviceSpecs = <SectionPresetSpec>[
+    SectionPresetSpec('Hesla uživatelů', [
+      SectionPresetField('Účet'),
+      SectionPresetField('Heslo', isSecret: true),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('BIOS / UEFI', [
+      SectionPresetField('Heslo', isSecret: true),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('Remote Desktop', [
+      SectionPresetField('Hostitel'),
+      SectionPresetField('Uživatel'),
+      SectionPresetField('Heslo', isSecret: true),
+    ]),
+    SectionPresetSpec('Záloha', [
+      SectionPresetField('Cíl / nástroj'),
+      SectionPresetField('Účet'),
+      SectionPresetField('Heslo', isSecret: true),
+      SectionPresetField('Rozvrh'),
+    ]),
+    SectionPresetSpec('Licence SW', [
+      SectionPresetField('Produkt'),
+      SectionPresetField('Klíč', isSecret: true),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('Síť', [
+      SectionPresetField('IP'),
+      SectionPresetField('MAC'),
+      SectionPresetField('Brána / DNS'),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('Hardware', [
+      SectionPresetField('Výrobce / model'),
+      SectionPresetField('Sériové číslo'),
+      SectionPresetField('Poznámka'),
+    ]),
+    SectionPresetSpec('Poznámky', [
+      SectionPresetField('Text'),
+    ]),
   ];
+
+  static List<String> get forPerson =>
+      personSpecs.map((s) => s.title).toList(growable: false);
+
+  static List<String> get forDevice =>
+      deviceSpecs.map((s) => s.title).toList(growable: false);
+
+  static List<SectionPresetSpec> specs({required bool forDevice}) =>
+      forDevice ? deviceSpecs : personSpecs;
 }
 
 class CustomField {

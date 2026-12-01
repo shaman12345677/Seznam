@@ -8,7 +8,7 @@
 PRODUCT_NAME = Seznam
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = cz.zsmik.seznam
+PRODUCT_BUNDLE_IDENTIFIER = cz.samekt.seznam
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 Tomáš Samek. All rights reserved.

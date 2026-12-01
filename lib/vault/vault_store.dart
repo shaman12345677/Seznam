@@ -34,6 +34,18 @@ class VaultStore {
   bool get isUnlocked => _db != null;
   String? get vaultPath => _vaultPath;
 
+  /// Mtime of the vault file as last read/written by this session.
+  DateTime? get knownVaultFileMtime => _vaultFileMtime;
+
+  /// Current mtime of the vault file on disk (null if missing).
+  Future<DateTime?> vaultFileMtime() async {
+    final vaultPath = _vaultPath;
+    if (vaultPath == null) return null;
+    final file = File(vaultPath);
+    if (!await file.exists()) return null;
+    return file.lastModified();
+  }
+
   static Future<String?> loadSavedVaultPath() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -191,29 +203,39 @@ class VaultStore {
   String? get unlockedPassword => _password;
 
   Future<void> lock() async {
-    final database = _db;
-    if (database != null) {
+    if (_db != null) {
       try {
+        // persist() closes and reopens _db — must close again afterwards.
         await persist();
       } on VaultConflictException {
         // Prefer locking even if cloud conflict; local edits may be lost.
       } catch (_) {
         // still lock
       }
-      await database.close();
     }
-    final tempPath = _tempDbPath;
-    if (tempPath != null) {
-      final f = File(tempPath);
-      if (await f.exists()) {
-        await f.delete();
-      }
-    }
+    final open = _db;
     _db = null;
+    if (open != null) {
+      try {
+        await open.close();
+      } catch (_) {}
+    }
+
+    final tempPath = _tempDbPath;
     _password = null;
     _tempDbPath = null;
     _vaultFileMtime = null;
     hasUnresolvedConflict = false;
+
+    if (tempPath != null) {
+      // Delete main file + SQLite sidecars only after connection is closed.
+      for (final path in [tempPath, '$tempPath-wal', '$tempPath-shm']) {
+        try {
+          final f = File(path);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+    }
   }
 
   /// Override for tests without path_provider plugins.
@@ -223,6 +245,9 @@ class VaultStore {
     final dir = tempDirectoryOverride != null
         ? tempDirectoryOverride!()
         : await getTemporaryDirectory();
+    // Bundle ID change / cleared caches: path_provider may return a path
+    // that does not exist yet (PathNotFoundException on write).
+    await dir.create(recursive: true);
     final path = p.join(
       dir.path,
       'seznam_unlocked_${DateTime.now().microsecondsSinceEpoch}.db',
