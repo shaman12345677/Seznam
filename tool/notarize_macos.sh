@@ -138,13 +138,20 @@ mkdir -p "$DMG_STAGE"
 ditto "$APP" "$DMG_STAGE/Seznam.app"
 ln -sf /Applications "$DMG_STAGE/Applications"
 
-hdiutil create -volname "Seznam" -srcfolder "$DMG_STAGE" -ov -format UDRW "$DIST/pack.dmg"
-DEVICE="$(hdiutil attach -readwrite -noverify "$DIST/pack.dmg" | awk '/\/Volumes\//{print $1; exit}')"
-MOUNT="/Volumes/Seznam"
-for _ in $(seq 1 40); do
-  [[ -d "$MOUNT" ]] && break
-  sleep 0.25
-done
+# Unique volume name avoids clash with an already-mounted Seznam-*.dmg
+# (hdiutil would otherwise attach as "/Volumes/Seznam 1" while we write to RO /Volumes/Seznam).
+VOLNAME="Seznam ${VER}"
+ATTACH_OUT="$(mktemp)"
+hdiutil create -volname "$VOLNAME" -srcfolder "$DMG_STAGE" -ov -format UDRW "$DIST/pack.dmg"
+hdiutil attach -readwrite -noverify "$DIST/pack.dmg" >"$ATTACH_OUT"
+DEVICE="$(awk '/\/dev\// {print $1; exit}' "$ATTACH_OUT")"
+MOUNT="$(awk -F'\t' '/\/Volumes\//{print $NF; exit}' "$ATTACH_OUT")"
+rm -f "$ATTACH_OUT"
+if [[ -z "$MOUNT" || ! -d "$MOUNT" ]]; then
+  echo "ERROR: nepodařilo se připojit $DIST/pack.dmg" >&2
+  exit 1
+fi
+echo "==> DMG mount: $MOUNT ($DEVICE)"
 cp "$DIST/Seznam.icns" "$MOUNT/.VolumeIcon.icns"
 SetFile -c icnC "$MOUNT/.VolumeIcon.icns" 2>/dev/null || true
 SetFile -a C "$MOUNT" 2>/dev/null || true
