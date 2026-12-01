@@ -440,29 +440,50 @@ class UpdateChecker {
     required String sourceDir,
     required String targetDir,
   }) async {
-    // `start ""` so the updater is not a child of this process and survives exit().
+    // Flutter/Windows often kills the process tree on exit() even with
+    // ProcessStartMode.detached. Copy the updater out of the temp extract
+    // and spawn it via Start-Process so it is not in our job object.
+    final support = Directory(
+      p.join(
+        Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path,
+        'Seznam',
+      ),
+    );
+    await support.create(recursive: true);
+
+    final ps1Dest = p.join(support.path, 'aktualizace.ps1');
+    await File(scriptPath).copy(ps1Dest);
+
+    final batPath = p.join(support.path, 'run-update.cmd');
+    // Delayed start: give this process time to exit and release file locks.
+    final bat = StringBuffer()
+      ..writeln('@echo off')
+      ..writeln('rem Seznam auto-update launcher')
+      ..writeln('ping 127.0.0.1 -n 3 >nul')
+      ..writeln(
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden '
+        '-File "$ps1Dest" '
+        '-Zdroj "$sourceDir" '
+        '-Cil "$targetDir" '
+        '-AppPid $pid',
+      );
+    await File(batPath).writeAsString(bat.toString());
+
+    // Start-Process breaks away from the Flutter job object on Windows.
+    final escapedBat = batPath.replaceAll("'", "''");
     await Process.start(
-      'cmd.exe',
+      'powershell.exe',
       [
-        '/c',
-        'start',
-        '',
-        '/min',
-        'powershell.exe',
         '-NoProfile',
         '-ExecutionPolicy',
         'Bypass',
-        '-File',
-        scriptPath,
-        '-Zdroj',
-        sourceDir,
-        '-Cil',
-        targetDir,
-        '-AppPid',
-        '$pid',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        "Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', '$escapedBat') -WindowStyle Hidden",
       ],
       mode: ProcessStartMode.detached,
-      workingDirectory: p.dirname(scriptPath),
+      workingDirectory: support.path,
     );
   }
 
