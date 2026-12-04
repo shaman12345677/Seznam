@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 # Windows sestaví CI. macOS DMG/ZIP se notarizují lokálně (Developer ID v Keychain):
 #   ./tool/notarize_macos.sh --upload
@@ -20,7 +21,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          # Free účet má 0,5 GB Actions storage. Cache Flutter SDK je ~1,8 GB
+          # a při každém tagu se ukládá znovu.
+          cache: false
 
       - name: Pub get
         run: flutter pub get
@@ -56,6 +59,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-artifacts
+          retention-days: 1
           path: |
             Seznam-*-win-x64.zip
             dist/Seznam-*-win-x64-setup.exe
@@ -96,3 +100,14 @@ jobs:
               --title "Seznam ${VER#v}" \
               --notes "$NOTES"
           fi
+
+      - name: Delete Actions artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name=="windows-artifacts") | .id')
+          for id in $ids; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}"
+          done
