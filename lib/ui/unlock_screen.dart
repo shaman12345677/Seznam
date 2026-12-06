@@ -27,6 +27,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
   String? _localError;
   bool _biometricAvailable = false;
   bool _biometricEnabled = false;
+  String? _biometricVaultPath;
   String _biometricLabel = 'Biometrie';
 
   @override
@@ -40,20 +41,49 @@ class _UnlockScreenState extends State<UnlockScreen> {
     final supported = await state.biometric.isSupported;
     final enabled = supported && await state.biometric.isEnabled();
     final label = supported ? await state.biometric.label : 'Biometrie';
+    final bioPath = await state.biometric.enabledVaultPath();
     if (!mounted) return;
     setState(() {
       _biometricAvailable = supported;
       _biometricEnabled = enabled;
+      _biometricVaultPath = bioPath;
       _biometricLabel = label;
     });
     final path = state.savedVaultPath;
     final pathOk = path != null && File(path).existsSync();
+    final sameVault = bioPath == null ||
+        path == null ||
+        p.normalize(bioPath) == p.normalize(path);
     if (enabled &&
+        sameVault &&
         !_createMode &&
         !state.biometricAutoTried &&
         (pathOk || Platform.isIOS)) {
       await state.unlockWithBiometrics();
     }
+  }
+
+  bool _biometricsMatch(AppState state) {
+    if (!_biometricEnabled) return false;
+    final path = _selectedVault ?? state.savedVaultPath;
+    final saved = _biometricVaultPath;
+    if (path == null || saved == null) return path != null;
+    return p.normalize(path) == p.normalize(saved);
+  }
+
+  Future<void> _pickExistingVault() async {
+    final file = await FilePicker.pickFile(
+      dialogTitle: 'Vybrat seznam.vault',
+      type: FileType.any,
+    );
+    if (file?.path == null || !mounted) return;
+    final picked = file!.path!;
+    setState(() {
+      _selectedVault = picked;
+      _localError = null;
+      _createMode = false;
+    });
+    await context.read<AppState>().setVaultPath(picked);
   }
 
   @override
@@ -168,26 +198,25 @@ class _UnlockScreenState extends State<UnlockScreen> {
                         ),
                       ],
                     ] else ...[
-                      if (hasSaved)
+                      if (hasSaved) ...[
                         Text(
-                          state.savedVaultPath!,
+                          _selectedVault ?? state.savedVaultPath!,
                           style: TextStyle(
                             fontSize: 12,
                             color: AppTheme.muted(context),
                           ),
-                        )
-                      else
+                        ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            onPressed:
+                                state.loading ? null : _pickExistingVault,
+                            child: const Text('Změnit vault'),
+                          ),
+                        ),
+                      ] else
                         OutlinedButton.icon(
-                          onPressed: () async {
-                            final file = await FilePicker.pickFile(
-                              dialogTitle: 'Vybrat seznam.vault',
-                              type: FileType.any,
-                            );
-                            if (file?.path != null) {
-                              setState(() => _selectedVault = file!.path);
-                              await state.setVaultPath(_selectedVault!);
-                            }
-                          },
+                          onPressed: state.loading ? null : _pickExistingVault,
                           icon: const Icon(Icons.file_open),
                           label: Text(
                             _selectedVault ?? 'Vybrat existující vault',
@@ -245,7 +274,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
                     ),
                     if (!_createMode &&
                         _biometricAvailable &&
-                        _biometricEnabled &&
+                        _biometricsMatch(state) &&
                         hasSaved) ...[
                       const SizedBox(height: 12),
                       OutlinedButton.icon(

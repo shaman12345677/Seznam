@@ -65,6 +65,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> _init() async {
     savedVaultPath = await VaultStore.loadSavedVaultPath();
+    if (ScopedAccess.isNeeded) {
+      final scoped = await ScopedAccess.resolveStoredPath();
+      if (scoped != null && scoped.isNotEmpty) {
+        savedVaultPath = scoped;
+        await VaultStore.saveVaultPath(scoped);
+      }
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_themeModeKey);
@@ -197,6 +204,9 @@ class AppState extends ChangeNotifier {
 
   Future<String> _resolveVaultPath(String? preferred) async {
     if (ScopedAccess.isNeeded) {
+      if (preferred != null && preferred.isNotEmpty) {
+        await ScopedAccess.rememberPath(preferred);
+      }
       final scoped = await ScopedAccess.resolveStoredPath();
       if (scoped != null && scoped.isNotEmpty) {
         savedVaultPath = scoped;

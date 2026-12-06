@@ -59,6 +59,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  Future<void> _changeVault(AppState state) async {
+    final file = await FilePicker.pickFile(
+      dialogTitle: 'Vybrat seznam.vault',
+      type: FileType.any,
+    );
+    if (file?.path == null || !mounted) return;
+    await state.setVaultPath(file!.path!);
+    await state.lock();
+    if (mounted) Navigator.pop(context);
+  }
+
   @override
   void dispose() {
     _pass.dispose();
@@ -506,6 +517,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           const SizedBox(height: 24),
+          const Text('Vault', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(
+            state.savedVaultPath ?? 'Není vybraný',
+            style: TextStyle(color: AppTheme.muted(context), fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => _changeVault(state),
+            icon: const Icon(Icons.folder_open),
+            label: const Text('Změnit vault'),
+          ),
+          const SizedBox(height: 16),
           OutlinedButton.icon(
             onPressed: () async {
               await state.lock();
