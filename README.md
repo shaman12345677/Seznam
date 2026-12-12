@@ -13,7 +13,7 @@
 - Import z Excel/TXT/CSV
 - Export dat (Excel / CSV ZIP) a záloha vaultu
 - Ruční přidání / úprava / smazání
-- Autoaktualizace z GitHub Releases (macOS, Windows)
+- Autoaktualizace z GitHub Releases (macOS, Windows) s ověřením SHA-256
 - Biometrické odemčení: Face ID / Touch ID (iOS, macOS), Windows Hello
 
 ## Sync (OneDrive)
@@ -30,7 +30,7 @@ flutter run -d macos
 
 ## Instalace na iPhone (Xcode)
 
-Bundle ID: `cz.samekt.seznam` · Team: `5VL45NGMHA`
+Bundle ID: `cz.samekt.seznam` · Team ID nastavte ve Xcode (Signing & Capabilities).
 
 1. Připoj iPhone (kabel nebo wireless) a odemkni ho.
 2. Připrav Flutter konfiguraci:
@@ -41,7 +41,7 @@ flutter build ios --config-only --flavor Seznam
 open ios/Seznam.xcworkspace
 ```
 
-3. V Xcode: schéma/target **Seznam** (Release) → Signing & Capabilities → Team Samek, Bundle ID `cz.samekt.seznam`.
+3. V Xcode: schéma/target **Seznam** (Release) → Signing & Capabilities → Team, Bundle ID `cz.samekt.seznam`.
 4. Destination = tvůj iPhone → **Product → Run** (Release, ne Debug — Debug z plochy po vypnutí neběží).
 5. Na iPhonu jednou: Nastavení → Obecné → VPN a správa zařízení → důvěřovat vývojáři.
 
@@ -61,9 +61,11 @@ Pozn.: Flutter CLI na iOS potřebuje `--flavor Seznam` (schéma už není `Runne
 
 Repo musí být **veřejné**. Appka volá `GET /repos/{owner}/{name}/releases/latest`.
 
+Autoinstalace vyžaduje u ZIP assetu sidecar `*.zip.sha256` (CI/notarizace ho generují). Stažení jen z allowlistu GitHub hostitelů; na macOS se před výměnou ověří `codesign`.
+
 ### Nastavení v appce
 
-- **Nastavení → Aktualizace → GitHub repo** = `owner/seznam`
+- **Nastavení → Aktualizace → GitHub repo** = `owner/seznam` (stejný GitHub owner jako výchozí build)
 - nebo build: `--dart-define=SEZNAM_GITHUB_REPO=owner/seznam`
 - Automatická kontrola po odemčení (max. 1× / 24 h), vypínatelné přepínačem
 
@@ -74,25 +76,27 @@ Repo musí být **veřejné**. Appka volá `GET /repos/{owner}/{name}/releases/l
 3. CI nahraje **Windows**:
    - `Seznam-1.0.1-win-x64-setup.exe`
    - `Seznam-1.0.1-win-x64.zip`
-4. **macOS** (lokálně, Developer ID + Podpis API klíč):
+   - `Seznam-1.0.1-win-x64.zip.sha256`
+4. **macOS** (lokálně, Developer ID + Notary API klíč z `tool/.env.notarize`):
 
 ```bash
-# volitelně: cp tool/.env.notarize.example tool/.env.notarize
+cp tool/.env.notarize.example tool/.env.notarize
+# doplň hodnoty — soubor je gitignored
 ./tool/notarize_macos.sh --upload
 ```
 
-   Výstup v `/tmp/seznam-dist/`: notarizovaný `*-macos.dmg` + `*-macos.zip` → `gh release upload`.
+   Výstup v `/tmp/seznam-dist/`: notarizovaný `*-macos.dmg` + `*-macos.zip` + `*.sha256` → `gh release upload`.
 
-5. Na macOS/Windows appka nabídne **Aktualizovat teď** (ZIP → skript → restart)
+5. Na macOS/Windows appka nabídne **Aktualizovat teď** (ZIP → SHA-256 → skript → restart)
 6. iOS otevře stránku release (bez tiché instalace)
 
 Výchozí repo v appce: `shaman12345677/Seznam`.
 
-Pro **povinnou** aktualizaci dejte do body release text `[mandatory]`.
+Pro **povinnou** aktualizaci dejte do body release text `[mandatory]` (platí jen když je k dispozici ZIP + SHA-256).
 
 ### macOS notarizace (ověření)
 
-Credentials: složka `Podpis` (`AuthKey_248C9LR3S4.p8`, Team `5VL45NGMHA`). Certifikát v Keychainu: Developer ID Application.
+Credentials držte jen lokálně (`tool/.env.notarize`, složka s `.p8`). Certifikát v Keychainu: Developer ID Application.
 
 ```bash
 xcrun stapler validate /tmp/seznam-dist/Seznam.app
@@ -110,6 +114,8 @@ dart run flutter_launcher_icons
 
 ## Bezpečnost
 
-- Hesla a klíče jsou uvnitř šifrovaného vaultu
+- Hesla a klíče jsou uvnitř šifrovaného vaultu (Argon2id + AES-256-GCM)
 - Nastavitelný auto-zámek po nečinnosti
-- Master heslo se nikde neukládá v plain textu
+- Master heslo se neukládá do vault souboru v plain textu; při zapnuté biometrii je v platform Keychain (OS-chráněné)
+- Autoaktualizace: HTTPS allowlist, SHA-256, ZIP path checks, macOS codesign
+- Hlášení zranitelností: viz [SECURITY.md](SECURITY.md)

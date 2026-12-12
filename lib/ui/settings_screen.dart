@@ -468,8 +468,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const Text('Aktualizace', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Text(
-            'macOS a Windows stahují ZIP z GitHub Releases a nainstalují se samy. '
-            'Repo musí být veřejné. iOS jen otevře stránku release.',
+            'macOS a Windows stahují ZIP z GitHub Releases (SHA-256 povinné), '
+            'ověří integritu a nainstalují se. Repo musí být veřejné a owner '
+            'shodný s výchozím builde. iOS jen otevře stránku release.',
             style: TextStyle(color: AppTheme.muted(context), fontSize: 13),
           ),
           const SizedBox(height: 8),
@@ -478,6 +479,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             decoration: const InputDecoration(
               labelText: 'GitHub repo',
               hintText: 'owner/seznam',
+              helperText: 'Jen stejný GitHub owner jako u výchozího buildu',
             ),
           ),
           const SizedBox(height: 8),
@@ -500,11 +502,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               OutlinedButton(
                 onPressed: () async {
-                  await UpdateChecker.setGithubRepo(_githubRepo.text);
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Repo uloženo')),
-                  );
+                  try {
+                    await UpdateChecker.setGithubRepo(_githubRepo.text);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Repo uloženo')),
+                    );
+                  } catch (e) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('$e')),
+                    );
+                  }
                 },
                 child: const Text('Uložit repo'),
               ),

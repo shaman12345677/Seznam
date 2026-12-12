@@ -40,7 +40,10 @@ jobs:
           $out = "Seznam-$ver-win-x64.zip"
           if (Test-Path $out) { Remove-Item $out }
           Compress-Archive -Path "$src\*" -DestinationPath $out
-          Get-Item $out
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $out).Hash.ToLowerInvariant()
+          Set-Content -Path "$out.sha256" -Value $hash -NoNewline
+          Write-Output "SHA256 $hash"
+          Get-Item $out, "$out.sha256"
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
@@ -62,6 +65,7 @@ jobs:
           retention-days: 1
           path: |
             Seznam-*-win-x64.zip
+            Seznam-*-win-x64.zip.sha256
             dist/Seznam-*-win-x64-setup.exe
 
   publish:
@@ -92,7 +96,7 @@ jobs:
           - \`*-win-x64.zip\`
 
           Pro povinnou aktualizaci přidejte do popisu release \`[mandatory]\`."
-          mapfile -t FILES < <(find artifacts -type f \( -name '*.zip' -o -name '*.exe' \))
+          mapfile -t FILES < <(find artifacts -type f \( -name '*.zip' -o -name '*.sha256' -o -name '*.exe' \))
           if gh release view "$VER" >/dev/null 2>&1; then
             gh release upload "$VER" "${FILES[@]}" --clobber
           else
