@@ -103,7 +103,7 @@ class VaultStore {
     final encrypted = await file.readAsBytes();
     final plaintext = await VaultCrypto.decrypt(encrypted, password);
     final tempPath = await _prepareTempDb();
-    await File(tempPath).writeAsBytes(plaintext, flush: true);
+    await _writePrivateFile(tempPath, plaintext);
 
     final database = await openDatabase(tempPath);
     await _ensureSchema(database);
@@ -228,12 +228,9 @@ class VaultStore {
     hasUnresolvedConflict = false;
 
     if (tempPath != null) {
-      // Delete main file + SQLite sidecars only after connection is closed.
+      // Wipe + delete main file + SQLite sidecars only after connection is closed.
       for (final path in [tempPath, '$tempPath-wal', '$tempPath-shm']) {
-        try {
-          final f = File(path);
-          if (await f.exists()) await f.delete();
-        } catch (_) {}
+        await _secureDelete(path);
       }
     }
   }
@@ -242,21 +239,56 @@ class VaultStore {
   static Directory Function()? tempDirectoryOverride;
 
   Future<String> _prepareTempDb() async {
-    final dir = tempDirectoryOverride != null
+    final base = tempDirectoryOverride != null
         ? tempDirectoryOverride!()
         : await getTemporaryDirectory();
     // Bundle ID change / cleared caches: path_provider may return a path
     // that does not exist yet (PathNotFoundException on write).
+    final dir = Directory(p.join(base.path, 'seznam_vault_tmp'));
     await dir.create(recursive: true);
+    await _restrictDirPermissions(dir);
     final path = p.join(
       dir.path,
       'seznam_unlocked_${DateTime.now().microsecondsSinceEpoch}.db',
     );
     final existing = File(path);
     if (await existing.exists()) {
-      await existing.delete();
+      await _secureDelete(path);
     }
     return path;
+  }
+
+  Future<void> _writePrivateFile(String path, List<int> bytes) async {
+    final file = File(path);
+    await file.writeAsBytes(bytes, flush: true);
+    await _restrictFilePermissions(file);
+  }
+
+  Future<void> _restrictDirPermissions(Directory dir) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', ['700', dir.path]);
+    } catch (_) {}
+  }
+
+  Future<void> _restrictFilePermissions(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', ['600', file.path]);
+    } catch (_) {}
+  }
+
+  /// Best-effort overwrite before delete (omezí recovery plaintext DB).
+  Future<void> _secureDelete(String path) async {
+    try {
+      final f = File(path);
+      if (!await f.exists()) return;
+      final length = await f.length();
+      if (length > 0 && length < 256 * 1024 * 1024) {
+        await f.writeAsBytes(List<int>.filled(length, 0), flush: true);
+      }
+      await f.delete();
+    } catch (_) {}
   }
 
   Future<void> _createSchema(Database db) async {

@@ -16,9 +16,9 @@ void main() {
   });
 
   test('číslovací plán imports devices not people (NFD filename)', () async {
-    final source = File(
-      '/Users/samekt/Library/CloudStorage/OneDrive-Osobní/skola/číslovací_plán.xlsx',
-    );
+    final fixture = Platform.environment['SEZNAM_FIXTURE_NUMBERING_XLSX'];
+    if (fixture == null || fixture.isEmpty) return;
+    final source = File(fixture);
     if (!await source.exists()) return;
 
     final tmp = await Directory.systemTemp.createTemp('seznam_plan_');

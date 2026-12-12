@@ -1,6 +1,8 @@
 #!/bin/bash
-# Podepíše a notarizuje Seznam.app + DMG (Developer ID + notarytool z Podpisu).
+# Podepíše a notarizuje Seznam.app + DMG (Developer ID + notarytool).
 # Výstup mimo Documents: /tmp/seznam-dist/
+#
+# Credentials: tool/.env.notarize (gitignored) — viz tool/.env.notarize.example
 #
 # Usage:
 #   ./tool/notarize_macos.sh
@@ -29,13 +31,12 @@ if [[ -f "$ROOT/tool/.env.notarize" ]]; then
   set +a
 fi
 
-PODPIS_DIR="${PODPIS_DIR:-/Users/samekt/Documents/programovani/Podpis}"
-APPLE_API_KEY="${APPLE_API_KEY:-$PODPIS_DIR/AuthKey_248C9LR3S4.p8}"
-APPLE_API_KEY_ID="${APPLE_API_KEY_ID:-248C9LR3S4}"
-APPLE_API_ISSUER_ID="${APPLE_API_ISSUER_ID:-64ad6492-e2fe-4973-9b41-79217eaaa6c5}"
-APPLE_TEAM_ID="${APPLE_TEAM_ID:-5VL45NGMHA}"
-# Default = Developer ID Application: s TOMÁŠ SAMEK (5VL45NGMHA)
-CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-F9C9720F7D55FE9E462E7BA31C988CC7F4AA72E1}"
+: "${PODPIS_DIR:?Nastav PODPIS_DIR v tool/.env.notarize}"
+: "${APPLE_API_KEY:?Nastav APPLE_API_KEY (cesta k .p8)}"
+: "${APPLE_API_KEY_ID:?Nastav APPLE_API_KEY_ID}"
+: "${APPLE_API_ISSUER_ID:?Nastav APPLE_API_ISSUER_ID}"
+: "${APPLE_TEAM_ID:?Nastav APPLE_TEAM_ID}"
+: "${CODESIGN_IDENTITY:?Nastav CODESIGN_IDENTITY (SHA identity)}"
 
 ENTITLEMENTS="$ROOT/macos/Runner/Release.entitlements"
 DIST="/tmp/seznam-dist"
@@ -184,6 +185,11 @@ chmod +x "$ZIP_STAGE/aktualizace.sh"
 )
 rm -rf "$ZIP_STAGE"
 
+echo "==> SHA-256 sidecar pro auto-update"
+shasum -a 256 "$ZIP" | awk '{print $1}' >"${ZIP}.sha256"
+# SHA256SUMS (jeden řádek) — appka umí oba formáty
+echo "$(cat "${ZIP}.sha256")  $(basename "$ZIP")" >"$DIST/SHA256SUMS-macos.txt"
+
 echo "==> Ověření Gatekeeper"
 spctl --assess --verbose=4 --type execute "$APP" || true
 
@@ -191,12 +197,13 @@ echo ""
 echo "Hotovo:"
 echo "  $DMG"
 echo "  $ZIP"
+echo "  ${ZIP}.sha256"
 
 if [[ "$DO_UPLOAD" -eq 1 ]]; then
   TAG="v${VER}"
   echo "==> gh release upload $TAG"
   unset GITHUB_TOKEN
-  gh release upload "$TAG" "$DMG" "$ZIP" \
+  gh release upload "$TAG" "$DMG" "$ZIP" "${ZIP}.sha256" \
     --repo shaman12345677/Seznam \
     --clobber
   echo "Nahráno na https://github.com/shaman12345677/Seznam/releases/tag/$TAG"

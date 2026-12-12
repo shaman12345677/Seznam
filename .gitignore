@@ -47,8 +47,17 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Notarizace (lokální secrets — .p8 zůstává v Podpisu)
+# Notarizace / Apple credentials (nikdy do gitu)
 tool/.env.notarize
 *.p8
 AuthKey_*.p8
+*.p12
+*.cer
+*.mobileprovision
+**/Podpis/
+
+# Lokální vaulty a checksum dump
+*.vault
+*.vault.bak
+*.vault.tmp
 

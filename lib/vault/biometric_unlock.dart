@@ -21,8 +21,9 @@ class BiometricUnlock {
   final FlutterSecureStorage _storage;
 
   static FlutterSecureStorage _defaultStorage() {
-    // Keep macOS options simple — data-protection keychain + strict
-    // accessibility caused empty reads after a successful Touch ID prompt.
+    // iOS/macOS: heslo jen na tomto zařízení, po prvním unlocku.
+    // usesDataProtectionKeychain: false — dřívější true + strict accessibility
+    // způsobovalo prázdné čtení po úspěšném Touch ID.
     return const FlutterSecureStorage(
       iOptions: IOSOptions(
         accessibility: KeychainAccessibility.first_unlock_this_device,
@@ -30,7 +31,7 @@ class BiometricUnlock {
       ),
       mOptions: MacOsOptions(
         usesDataProtectionKeychain: false,
-        accessibility: KeychainAccessibility.unlocked,
+        accessibility: KeychainAccessibility.first_unlock_this_device,
         synchronizable: false,
       ),
     );
@@ -105,9 +106,12 @@ class BiometricUnlock {
 
   Future<bool> authenticate({required String reason}) async {
     try {
+      // Na Apple platformách preferuj čistou biometrii (bez PIN fallbacku).
+      // Windows Hello často vyžaduje možnost device credential.
+      final biometricOnly = Platform.isIOS || Platform.isMacOS;
       return await _auth.authenticate(
         localizedReason: reason,
-        biometricOnly: false,
+        biometricOnly: biometricOnly,
       );
     } catch (_) {
       return false;
