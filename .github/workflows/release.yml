@@ -42,8 +42,10 @@ jobs:
           Compress-Archive -Path "$src\*" -DestinationPath $out
           $hash = (Get-FileHash -Algorithm SHA256 -Path $out).Hash.ToLowerInvariant()
           Set-Content -Path "$out.sha256" -Value $hash -NoNewline
+          # SHA256SUMS — povinné pro auto-update (Mac worker může merge-nout)
+          Set-Content -Path "SHA256SUMS" -Value "$hash  $out"
           Write-Output "SHA256 $hash"
-          Get-Item $out, "$out.sha256"
+          Get-Item $out, "$out.sha256", "SHA256SUMS"
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
@@ -66,6 +68,7 @@ jobs:
           path: |
             Seznam-*-win-x64.zip
             Seznam-*-win-x64.zip.sha256
+            SHA256SUMS
             dist/Seznam-*-win-x64-setup.exe
 
   publish:
@@ -91,12 +94,34 @@ jobs:
           - macOS: \`*-macos.dmg\` (notarizovaný — nahrát lokálně: \`./tool/notarize_macos.sh --upload\`)
           - Windows: \`*-win-x64-setup.exe\`
 
-          **Autoaktualizace** (appka stahuje ZIP)
-          - \`*-macos.zip\` (notarizovaný app bundle)
+          **Autoaktualizace** (anonymní GitHub Releases + povinný \`SHA256SUMS\`)
+          - \`*-macos.zip\` (notarizovaný app bundle — nahrává Mac)
           - \`*-win-x64.zip\`
+          - \`SHA256SUMS\`
 
           Pro povinnou aktualizaci přidejte do popisu release \`[mandatory]\`."
-          mapfile -t FILES < <(find artifacts -type f \( -name '*.zip' -o -name '*.sha256' -o -name '*.exe' \))
+          mapfile -t FILES < <(find artifacts -type f \( -name '*.zip' -o -name '*.sha256' -o -name 'SHA256SUMS' -o -name '*.exe' \))
+          # Merge SHA256SUMS pokud už na release je (macOS řádky od Mac workera)
+          LOCAL_SUMS="$(find artifacts -type f -name SHA256SUMS | head -1 || true)"
+          if [[ -n "$LOCAL_SUMS" ]] && gh release view "$VER" >/dev/null 2>&1; then
+            mkdir -p /tmp/seznam-sums
+            if gh release download "$VER" --pattern SHA256SUMS --dir /tmp/seznam-sums 2>/dev/null; then
+              REMOTE=/tmp/seznam-sums/SHA256SUMS
+              if [[ -f "$REMOTE" ]]; then
+                MERGED=/tmp/seznam-sums/SHA256SUMS.merged
+                # Zachovej remote (typicky macOS), přidej Windows z CI
+                WIN_NAME="$(basename "$(find artifacts -name 'Seznam-*-win-x64.zip' | head -1)")"
+                awk -v win="$WIN_NAME" '
+                  NF>=2 {
+                    name=$2; sub(/^\*/,"",name); n=split(name,a,"/"); name=a[n];
+                    if (name!=win) print
+                  }
+                ' "$REMOTE" >"$MERGED"
+                cat "$LOCAL_SUMS" >>"$MERGED"
+                cp "$MERGED" "$LOCAL_SUMS"
+              fi
+            fi
+          fi
           if gh release view "$VER" >/dev/null 2>&1; then
             gh release upload "$VER" "${FILES[@]}" --clobber
           else

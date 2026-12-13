@@ -112,14 +112,14 @@ Future<void> presentUpdateResult(
           if (canApply) ...[
             const SizedBox(height: 8),
             const Text(
-              'Aplikace stáhne ZIP z GitHub Releases, ověří SHA-256 '
-              '(a na macOS codesign), nahradí se a znovu spustí. '
-              'Vault se předtím uloží.',
+              'Aplikace stáhne ZIP anonymně z veřejných GitHub Releases, '
+              'ověří povinný SHA256SUMS (a na macOS codesign), nahradí se '
+              'a znovu spustí. Vault se předtím uloží.',
             ),
           ] else ...[
             const SizedBox(height: 8),
             const Text(
-              'Automatická instalace není dostupná (chybí ZIP/SHA-256 '
+              'Automatická instalace není dostupná (chybí ZIP/SHA256SUMS '
               'nebo platforma nepodporuje). Otevřeme stránku release.',
             ),
           ],

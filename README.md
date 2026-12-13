@@ -61,7 +61,7 @@ Pozn.: Flutter CLI na iOS potřebuje `--flavor Seznam` (schéma už není `Runne
 
 Repo musí být **veřejné**. Appka volá `GET /repos/{owner}/{name}/releases/latest`.
 
-Autoinstalace vyžaduje u ZIP assetu sidecar `*.zip.sha256` (CI/notarizace ho generují). Stažení jen z allowlistu GitHub hostitelů; na macOS se před výměnou ověří `codesign`.
+Autoinstalace je **anonymní** (bez GitHub tokenu): nejdřív `releases/latest` redirect, při potřebě API. Povinný soubor **`SHA256SUMS`** na release. Stažení jen z allowlistu GitHub hostitelů; na macOS se před výměnou ověří `codesign`. Symlinky uvnitř ZIP (Flutter frameworks) jsou povolené, zip-slip ne.
 
 ### Nastavení v appce
 

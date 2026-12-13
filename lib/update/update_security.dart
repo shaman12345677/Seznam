@@ -48,6 +48,95 @@ class UpdateSecurity {
     return cOwner == bOwner;
   }
 
+  static String releaseDownloadUrl(String repo, String tag, String fileName) {
+    final t = tag.startsWith('v') || tag.startsWith('V') ? tag : 'v$tag';
+    return 'https://github.com/$repo/releases/download/$t/$fileName';
+  }
+
+  static String releasesLatestHtml(String repo) =>
+      'https://github.com/$repo/releases/latest';
+
+  static String releasesApiLatest(String repo) =>
+      'https://api.github.com/repos/$repo/releases/latest';
+
+  /// Tag z URL typu …/releases/tag/v1.0.3
+  static String tagFromReleasesUrl(Uri url) {
+    final m = RegExp(r'/releases/tag/([^/]+)/?$').firstMatch(url.path);
+    if (m == null) {
+      throw UpdateSecurityException('Nepodařilo se zjistit tag z ${url.toString()}');
+    }
+    return Uri.decodeComponent(m.group(1)!);
+  }
+
+  static int? rateLimitRemaining(HttpHeaders headers) {
+    final raw = headers.value('x-ratelimit-remaining');
+    if (raw == null || raw.isEmpty) return null;
+    return int.tryParse(raw);
+  }
+
+  static DateTime? rateLimitReset(HttpHeaders headers) {
+    final raw = headers.value('x-ratelimit-reset');
+    if (raw == null || raw.isEmpty) return null;
+    final sec = int.tryParse(raw);
+    if (sec == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(sec * 1000, isUtc: true);
+  }
+
+  /// 429, nebo 403 s remaining 0 / tělem „rate limit“.
+  static bool isRateLimitResponse({
+    required int statusCode,
+    required HttpHeaders headers,
+    String bodyText = '',
+  }) {
+    if (statusCode == 429) return true;
+    if (statusCode != 403) return false;
+    if (rateLimitRemaining(headers) == 0) return true;
+    final text = bodyText.toLowerCase();
+    return text.contains('rate limit') ||
+        text.contains('api rate limit exceeded');
+  }
+
+  static String formatRateLimitMessage({
+    required int statusCode,
+    required HttpHeaders headers,
+  }) {
+    final reset = rateLimitReset(headers);
+    var when = '';
+    if (reset != null) {
+      // Europe/Prague ≈ UTC+1 (CET) / UTC+2 (CEST); zimní +1 stačí pro hlášku.
+      final prague = reset.toUtc().add(const Duration(hours: 1));
+      final stamp =
+          '${prague.day}.${prague.month}.${prague.year} '
+          '${prague.hour.toString().padLeft(2, '0')}:'
+          '${prague.minute.toString().padLeft(2, '0')}';
+      when = ' Limit se obnoví kolem $stamp (Europe/Prague).';
+    }
+    return 'GitHub API rate limit (HTTP $statusCode, anonymně max 60/h na IP).'
+        '$when Zkouším fallback přes releases/latest.';
+  }
+
+  /// Formát `hash  filename` / `hash *filename` → mapa jméno→digest.
+  static Map<String, String> parseSha256Sums(String text) {
+    final result = <String, String>{};
+    for (final raw in text.split(RegExp(r'\r?\n'))) {
+      final line = raw.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final parts = line.split(RegExp(r'\s+'));
+      if (parts.length < 2) continue;
+      final hash = parts[0].toLowerCase();
+      if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) continue;
+      var name = parts[1];
+      if (name.startsWith('*') || name.startsWith('?')) {
+        name = name.substring(1);
+      }
+      name = name.split(RegExp(r'[/\\]')).last;
+      if (name.isEmpty) continue;
+      result[name] = hash;
+      result[name.toLowerCase()] = hash;
+    }
+    return result;
+  }
+
   /// Parsuje výstup `sha256sum` / `shasum` / holý hex.
   static String? parseSha256Digest(String raw) {
     final text = raw.trim();
@@ -85,7 +174,34 @@ class UpdateSecurity {
     }
   }
 
-  /// Po rozbalení: žádné symlinky ven, všechny cesty pod [destDir].
+  /// Symlink target musí zůstat uvnitř [destDir] (relative OK, absolute/`..` ne).
+  static void assertSafeSymlinkTarget({
+    required String linkPath,
+    required String target,
+    required String destDir,
+  }) {
+    if (target.isEmpty) {
+      throw const UpdateSecurityException('ZIP obsahuje prázdný symlink.');
+    }
+    if (p.isAbsolute(target) ||
+        target.startsWith('/') ||
+        RegExp(r'^[a-zA-Z]:').hasMatch(target)) {
+      throw UpdateSecurityException(
+        'Symlink s absolutním cílem zakázán: $linkPath → $target',
+      );
+    }
+    final destRoot = p.normalize(Directory(destDir).absolute.path);
+    final absoluteTarget =
+        p.normalize(p.join(p.dirname(linkPath), target));
+    if (absoluteTarget != destRoot &&
+        !absoluteTarget.startsWith('$destRoot${Platform.pathSeparator}')) {
+      throw UpdateSecurityException(
+        'Symlink mimo cíl: $linkPath → $target',
+      );
+    }
+  }
+
+  /// Po rozbalení: cesty pod [destDir]; symlinky uvnitř dest povoleny.
   static void assertExtractedTreeSafe(Directory destDir) {
     final destRoot = p.normalize(destDir.absolute.path);
     final entities = destDir.listSync(recursive: true, followLinks: false);
@@ -97,15 +213,11 @@ class UpdateSecurity {
       }
       if (entity is Link) {
         final target = entity.targetSync();
-        final absoluteTarget = p.isAbsolute(target)
-            ? p.normalize(target)
-            : p.normalize(p.join(p.dirname(path), target));
-        if (absoluteTarget != destRoot &&
-            !absoluteTarget.startsWith('$destRoot${Platform.pathSeparator}')) {
-          throw UpdateSecurityException(
-            'Symlink mimo cíl: ${entity.path} → $target',
-          );
-        }
+        assertSafeSymlinkTarget(
+          linkPath: path,
+          target: target,
+          destDir: destRoot,
+        );
       }
     }
   }
@@ -118,10 +230,19 @@ class UpdateSecurity {
     }
     final actual = await sha256File(file);
     if (actual != expected) {
-      throw const UpdateSecurityException(
-        'SHA-256 aktualizačního ZIP nesouhlasí — instalace zrušena.',
+      throw UpdateSecurityException(
+        'SHA-256 aktualizačního ZIP nesouhlasí — instalace zrušena.\n'
+        'Očekáváno: $expected\nSpočteno: $actual',
       );
     }
+  }
+
+  static bool isSafeAssetName(String name) {
+    if (name.isEmpty) return false;
+    if (name.contains('..')) return false;
+    if (RegExp(r'[\\/\0\r\n]').hasMatch(name)) return false;
+    final lower = name.toLowerCase();
+    return lower.endsWith('.zip') || lower.endsWith('.dmg');
   }
 
   /// Bezpečné zapsání bajtů (pro unit testy checksumu).
@@ -134,4 +255,8 @@ class UpdateSecurityException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class RateLimitException extends UpdateSecurityException {
+  const RateLimitException(super.message);
 }

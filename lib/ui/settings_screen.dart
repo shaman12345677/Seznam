@@ -468,9 +468,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const Text('Aktualizace', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Text(
-            'macOS a Windows stahují ZIP z GitHub Releases (SHA-256 povinné), '
-            'ověří integritu a nainstalují se. Repo musí být veřejné a owner '
-            'shodný s výchozím builde. iOS jen otevře stránku release.',
+            'macOS a Windows stahují ZIP anonymně z veřejných GitHub Releases '
+            '(povinný SHA256SUMS), ověří integritu a nainstalují se. '
+            'Repo musí být veřejné a owner shodný s výchozím builde. '
+            'iOS jen otevře stránku release.',
             style: TextStyle(color: AppTheme.muted(context), fontSize: 13),
           ),
           const SizedBox(height: 8),

@@ -185,10 +185,14 @@ chmod +x "$ZIP_STAGE/aktualizace.sh"
 )
 rm -rf "$ZIP_STAGE"
 
-echo "==> SHA-256 sidecar pro auto-update"
+echo "==> SHA256SUMS (povinné pro auto-update)"
+SUMS="$DIST/SHA256SUMS"
+{
+  shasum -a 256 "$ZIP" | awk '{print $1"  "FILENAME}' FILENAME="$(basename "$ZIP")"
+  shasum -a 256 "$DMG" | awk '{print $1"  "FILENAME}' FILENAME="$(basename "$DMG")"
+} >"$SUMS"
+# Sidecar kvůli starším klientům (volitelné)
 shasum -a 256 "$ZIP" | awk '{print $1}' >"${ZIP}.sha256"
-# SHA256SUMS (jeden řádek) — appka umí oba formáty
-echo "$(cat "${ZIP}.sha256")  $(basename "$ZIP")" >"$DIST/SHA256SUMS-macos.txt"
 
 echo "==> Ověření Gatekeeper"
 spctl --assess --verbose=4 --type execute "$APP" || true
@@ -197,13 +201,31 @@ echo ""
 echo "Hotovo:"
 echo "  $DMG"
 echo "  $ZIP"
+echo "  $SUMS"
 echo "  ${ZIP}.sha256"
 
 if [[ "$DO_UPLOAD" -eq 1 ]]; then
   TAG="v${VER}"
-  echo "==> gh release upload $TAG"
-  unset GITHUB_TOKEN
-  gh release upload "$TAG" "$DMG" "$ZIP" "${ZIP}.sha256" \
+  echo "==> gh release upload $TAG (clobber assetů — tag se nepřesouvá)"
+  unset GITHUB_TOKEN GH_TOKEN
+  # Merge SHA256SUMS s případným Windows řádkem už na release
+  if gh release download "$TAG" --repo shaman12345677/Seznam --pattern SHA256SUMS --dir "$DIST/remote-sums" 2>/dev/null; then
+    REMOTE="$DIST/remote-sums/SHA256SUMS"
+    if [[ -f "$REMOTE" ]]; then
+      echo "==> Merge existujícího SHA256SUMS z release"
+      MERGED="$DIST/SHA256SUMS.merged"
+      # Zachovej remote řádky, které nejsou macOS assety této verze; přepiš naše.
+      awk -v zip="$(basename "$ZIP")" -v dmg="$(basename "$DMG")" '
+        NF>=2 {
+          name=$2; sub(/^\*/,"",name); n=split(name,a,"/"); name=a[n];
+          if (name!=zip && name!=dmg) print
+        }
+      ' "$REMOTE" >"$MERGED"
+      cat "$SUMS" >>"$MERGED"
+      mv "$MERGED" "$SUMS"
+    fi
+  fi
+  gh release upload "$TAG" "$DMG" "$ZIP" "$SUMS" "${ZIP}.sha256" \
     --repo shaman12345677/Seznam \
     --clobber
   echo "Nahráno na https://github.com/shaman12345677/Seznam/releases/tag/$TAG"

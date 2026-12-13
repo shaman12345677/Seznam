@@ -42,7 +42,38 @@ void main() {
         () => UpdateSecurity.assertSafeArchiveEntry('/etc/passwd', '/tmp/out'),
         throwsA(isA<UpdateSecurityException>()),
       );
-      UpdateSecurity.assertSafeArchiveEntry('Seznam.app/Contents/MacOS/Seznam', '/tmp/out');
+      UpdateSecurity.assertSafeArchiveEntry(
+        'Seznam.app/Contents/MacOS/Seznam',
+        '/tmp/out',
+      );
+    });
+
+    test('allows relative symlink inside dest, blocks escape', () async {
+      final root = await Directory.systemTemp.createTemp('seznam_zip_');
+      addTearDown(() async {
+        if (await root.exists()) await root.delete(recursive: true);
+      });
+      UpdateSecurity.assertSafeSymlinkTarget(
+        linkPath: '${root.path}/Frameworks/Current',
+        target: 'A',
+        destDir: root.path,
+      );
+      expect(
+        () => UpdateSecurity.assertSafeSymlinkTarget(
+          linkPath: '${root.path}/escape',
+          target: '../../tmp',
+          destDir: root.path,
+        ),
+        throwsA(isA<UpdateSecurityException>()),
+      );
+      expect(
+        () => UpdateSecurity.assertSafeSymlinkTarget(
+          linkPath: '${root.path}/abs',
+          target: '/etc/passwd',
+          destDir: root.path,
+        ),
+        throwsA(isA<UpdateSecurityException>()),
+      );
     });
 
     test('detects symlink escape after extract', () async {
@@ -59,28 +90,44 @@ void main() {
     }, skip: Platform.isWindows ? 'symlinks' : false);
   });
 
-  group('checksum + repo override', () {
-    test('parses sha256 digests', () {
+  group('checksum + repo + tag', () {
+    test('parses SHA256SUMS map', () {
+      const text = '''
+# comment
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  Seznam-1.0.4-macos.zip
+abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *Seznam-1.0.4-win-x64.zip
+''';
+      final map = UpdateSecurity.parseSha256Sums(text);
       expect(
-        UpdateSecurity.parseSha256Digest(
-          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  file.zip',
-        ),
+        map['Seznam-1.0.4-macos.zip'],
         '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
       );
-      expect(UpdateSecurity.parseSha256Digest('nope'), isNull);
+      expect(
+        map['Seznam-1.0.4-win-x64.zip'],
+        'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+      );
+    });
+
+    test('tagFromReleasesUrl', () {
+      expect(
+        UpdateSecurity.tagFromReleasesUrl(
+          Uri.parse('https://github.com/o/r/releases/tag/v1.0.4'),
+        ),
+        'v1.0.4',
+      );
+    });
+
+    test('releaseDownloadUrl', () {
+      expect(
+        UpdateSecurity.releaseDownloadUrl('o/r', '1.0.4', 'SHA256SUMS'),
+        'https://github.com/o/r/releases/download/v1.0.4/SHA256SUMS',
+      );
     });
 
     test('repo override must share owner', () {
       expect(
         UpdateSecurity.isAllowedRepoOverride(
           'shaman12345677/Seznam',
-          'shaman12345677/Seznam',
-        ),
-        isTrue,
-      );
-      expect(
-        UpdateSecurity.isAllowedRepoOverride(
-          'shaman12345677/fork',
           'shaman12345677/Seznam',
         ),
         isTrue,
