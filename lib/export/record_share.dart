@@ -116,17 +116,29 @@ Future<void> shareRecordText(
 }) async {
   // Plain text alone often omits AirDrop on macOS; a .txt file enables it.
   final dir = await getTemporaryDirectory();
-  await dir.create(recursive: true);
+  final shareDir = Directory(p.join(dir.path, 'seznam_share'));
+  await shareDir.create(recursive: true);
   final fileName = '${_safeFileName(subject)}.txt';
-  final file = File(p.join(dir.path, fileName));
+  final file = File(p.join(shareDir.path, fileName));
   await file.writeAsString(text, flush: true);
-  await SharePlus.instance.share(
-    ShareParams(
-      files: [XFile(file.path, mimeType: 'text/plain', name: fileName)],
-      subject: subject,
-      title: subject,
-    ),
-  );
+  if (!Platform.isWindows) {
+    try {
+      await Process.run('chmod', ['600', file.path]);
+    } catch (_) {}
+  }
+  try {
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path, mimeType: 'text/plain', name: fileName)],
+        subject: subject,
+        title: subject,
+      ),
+    );
+  } finally {
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
 }
 
 String _safeFileName(String subject) {

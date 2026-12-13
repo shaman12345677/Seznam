@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -100,10 +101,11 @@ class VaultStore {
       throw const VaultException('Vault soubor nebyl nalezen.');
     }
 
-    final encrypted = await file.readAsBytes();
+    // OneDrive/Files On-Demand může při hydrataci hodit errno 60 (ETIMEDOUT).
+    final encrypted = await _readVaultBytes(file);
     final plaintext = await VaultCrypto.decrypt(encrypted, password);
     final tempPath = await _prepareTempDb();
-    await File(tempPath).writeAsBytes(plaintext, flush: true);
+    await _writePrivateFile(tempPath, plaintext);
 
     final database = await openDatabase(tempPath);
     await _ensureSchema(database);
@@ -114,8 +116,99 @@ class VaultStore {
     _tempDbPath = tempPath;
     hasUnresolvedConflict = false;
     await saveVaultPath(vaultPath);
-    _vaultFileMtime = await file.lastModified();
+    try {
+      _vaultFileMtime = await file.lastModified();
+    } on FileSystemException catch (e) {
+      // mtime z cloudu není kritické pro odemčení
+      if (!_isCloudIoTimeout(e)) rethrow;
+      _vaultFileMtime = DateTime.now();
+    }
     lastSavedAt = _vaultFileMtime;
+  }
+
+  /// Čtení vaultu s retry — cloud placeholder (OneDrive) často timeoutne napoprvé.
+  Future<Uint8List> _readVaultBytes(File file) async {
+    const attempts = 4;
+    Object? lastError;
+    for (var i = 0; i < attempts; i++) {
+      try {
+        if (i > 0) {
+          // Lehké „pošťouchnutí“ hydratace (stat / open).
+          try {
+            await file.length();
+          } catch (_) {}
+          await Future<void>.delayed(Duration(seconds: 1 + i));
+        }
+        final bytes = await file
+            .readAsBytes()
+            .timeout(const Duration(seconds: 60));
+        return Uint8List.fromList(bytes);
+      } on TimeoutException catch (e) {
+        lastError = e;
+      } on FileSystemException catch (e) {
+        lastError = e;
+        if (!_isCloudIoTimeout(e) || i == attempts - 1) {
+          throw _mapVaultIoException(e, file.path);
+        }
+      } catch (e) {
+        lastError = e;
+        if (i == attempts - 1) rethrow;
+      }
+    }
+    throw VaultException(
+      _cloudTimeoutMessage(file.path, detail: '$lastError'),
+    );
+  }
+
+  static bool _isCloudIoTimeout(FileSystemException e) {
+    final code = e.osError?.errorCode;
+    // macOS/iOS ETIMEDOUT=60, Windows ERROR_TIMEOUT / WSAETIMEDOUT často 1460/10060
+    if (code == 60 || code == 10060 || code == 1460) return true;
+    final hay = '${e.message} ${e.osError ?? ''}'.toLowerCase();
+    return hay.contains('timed out') ||
+        hay.contains('timeout') ||
+        hay.contains('operation timed out');
+  }
+
+  static bool _looksLikeCloudPath(String path) {
+    final lower = path.toLowerCase();
+    return lower.contains('onedrive') ||
+        lower.contains('cloudstorage') ||
+        lower.contains('google drive') ||
+        lower.contains('googledrive') ||
+        lower.contains('dropbox') ||
+        lower.contains('icloud');
+  }
+
+  static String _cloudTimeoutMessage(String path, {String? detail}) {
+    final cloud = _looksLikeCloudPath(path);
+    final buf = StringBuffer();
+    if (cloud) {
+      buf.writeln(
+        'Čtení vaultu z cloudu vypršelo (soubor možná není stažený lokálně).',
+      );
+      buf.writeln(
+        'Ve Finderu u seznam.vault zvolte „Vždy uchovávat na tomto zařízení“ '
+        '(OneDrive / Files On-Demand), počkejte na stažení a zkuste znovu.',
+      );
+    } else {
+      buf.writeln('Čtení vault souboru vypršelo.');
+    }
+    if (detail != null && detail.isNotEmpty) {
+      buf.writeln();
+      buf.write('Detail: $detail');
+    }
+    return buf.toString().trim();
+  }
+
+  static VaultException _mapVaultIoException(
+    FileSystemException e,
+    String path,
+  ) {
+    if (_isCloudIoTimeout(e)) {
+      return VaultException(_cloudTimeoutMessage(path, detail: '$e'));
+    }
+    return VaultException('Nelze načíst vault: $e');
   }
 
   /// True when the vault file on disk differs from what we last read/wrote.
@@ -228,12 +321,9 @@ class VaultStore {
     hasUnresolvedConflict = false;
 
     if (tempPath != null) {
-      // Delete main file + SQLite sidecars only after connection is closed.
+      // Wipe + delete main file + SQLite sidecars only after connection is closed.
       for (final path in [tempPath, '$tempPath-wal', '$tempPath-shm']) {
-        try {
-          final f = File(path);
-          if (await f.exists()) await f.delete();
-        } catch (_) {}
+        await _secureDelete(path);
       }
     }
   }
@@ -242,21 +332,56 @@ class VaultStore {
   static Directory Function()? tempDirectoryOverride;
 
   Future<String> _prepareTempDb() async {
-    final dir = tempDirectoryOverride != null
+    final base = tempDirectoryOverride != null
         ? tempDirectoryOverride!()
         : await getTemporaryDirectory();
     // Bundle ID change / cleared caches: path_provider may return a path
     // that does not exist yet (PathNotFoundException on write).
+    final dir = Directory(p.join(base.path, 'seznam_vault_tmp'));
     await dir.create(recursive: true);
+    await _restrictDirPermissions(dir);
     final path = p.join(
       dir.path,
       'seznam_unlocked_${DateTime.now().microsecondsSinceEpoch}.db',
     );
     final existing = File(path);
     if (await existing.exists()) {
-      await existing.delete();
+      await _secureDelete(path);
     }
     return path;
+  }
+
+  Future<void> _writePrivateFile(String path, List<int> bytes) async {
+    final file = File(path);
+    await file.writeAsBytes(bytes, flush: true);
+    await _restrictFilePermissions(file);
+  }
+
+  Future<void> _restrictDirPermissions(Directory dir) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', ['700', dir.path]);
+    } catch (_) {}
+  }
+
+  Future<void> _restrictFilePermissions(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', ['600', file.path]);
+    } catch (_) {}
+  }
+
+  /// Best-effort overwrite before delete (omezí recovery plaintext DB).
+  Future<void> _secureDelete(String path) async {
+    try {
+      final f = File(path);
+      if (!await f.exists()) return;
+      final length = await f.length();
+      if (length > 0 && length < 256 * 1024 * 1024) {
+        await f.writeAsBytes(List<int>.filled(length, 0), flush: true);
+      }
+      await f.delete();
+    } catch (_) {}
   }
 
   Future<void> _createSchema(Database db) async {

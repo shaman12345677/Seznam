@@ -31,9 +31,13 @@ void main() {
     final repo = Repository(store);
     final importers = Importers(repo);
 
-    final source = File(
-      '/Users/samekt/Library/CloudStorage/OneDrive-Osobní/skola/kody skolka-Admin-Pc.xlsx',
-    );
+    // Volitelný lokální fixture přes env (necommitujte absolutní cesty).
+    final fixture = Platform.environment['SEZNAM_FIXTURE_ADMIN_XLSX'];
+    if (fixture == null || fixture.isEmpty) {
+      await store.lock();
+      return;
+    }
+    final source = File(fixture);
     if (!await source.exists()) {
       await store.lock();
       return;

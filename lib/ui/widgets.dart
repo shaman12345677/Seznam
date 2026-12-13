@@ -1,15 +1,40 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 
-Future<void> copyToClipboard(BuildContext context, String text) async {
+Timer? _clipboardClearTimer;
+
+/// Kopíruje text a u citlivých hodnot po [clearAfter] schránku vymaže.
+Future<void> copyToClipboard(
+  BuildContext context,
+  String text, {
+  bool sensitive = false,
+  Duration clearAfter = const Duration(seconds: 45),
+}) async {
   final value = text.trim();
   if (value.isEmpty) return;
   await Clipboard.setData(ClipboardData(text: value));
+  _clipboardClearTimer?.cancel();
+  if (sensitive) {
+    _clipboardClearTimer = Timer(clearAfter, () async {
+      final current = await Clipboard.getData(Clipboard.kTextPlain);
+      if (current?.text == value) {
+        await Clipboard.setData(const ClipboardData(text: ''));
+      }
+    });
+  }
   if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Zkopírováno')),
+      SnackBar(
+        content: Text(
+          sensitive
+              ? 'Zkopírováno (schránka se vymaže za ${clearAfter.inSeconds}s)'
+              : 'Zkopírováno',
+        ),
+      ),
     );
   }
 }
@@ -73,7 +98,8 @@ class _SecretRowState extends State<SecretRow> {
             ),
           IconButton(
             tooltip: 'Kopírovat',
-            onPressed: () => copyToClipboard(context, widget.secret),
+            onPressed: () =>
+                copyToClipboard(context, widget.secret, sensitive: true),
             icon: const Icon(Icons.copy),
           ),
           if (widget.onEdit != null)
