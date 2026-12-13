@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -271,6 +272,9 @@ class AppState extends ChangeNotifier {
       unawaited(_maybeOfferBiometric());
     } on VaultException catch (e) {
       error = e.message;
+    } on FileSystemException catch (e) {
+      // Pojistka, kdyby IO uniklo mimo VaultStore mapování.
+      error = 'Nelze načíst vault: $e';
     } catch (e) {
       error = e.toString();
     } finally {
@@ -306,6 +310,8 @@ class AppState extends ChangeNotifier {
       error = e.message;
     } on VaultException catch (e) {
       error = e.message;
+    } on FileSystemException catch (e) {
+      error = 'Nelze načíst vault: $e';
     } catch (e) {
       error = e.toString();
     } finally {
